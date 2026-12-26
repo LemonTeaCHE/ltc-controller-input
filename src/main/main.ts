@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import {
   app,
@@ -87,11 +88,18 @@ function getRendererUrl(hashRoute: 'overlay' | 'dashboard'): string {
   return `file://${indexPath.replace(/\\/g, '/')}#${hashRoute}`;
 }
 
-function createTrayIcon(): Electron.NativeImage {
+function loadAppIcon(size?: number): Electron.NativeImage {
+  const pngPath = path.join(__dirname, '..', '..', 'build', 'icon.png');
+  if (fs.existsSync(pngPath)) {
+    const img = nativeImage.createFromPath(pngPath);
+    if (!img.isEmpty()) {
+      return size ? img.resize({ width: size, height: size, quality: 'best' }) : img;
+    }
+  }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-    <rect width="32" height="32" rx="8" fill="#0d1322"/>
-    <circle cx="16" cy="16" r="10.5" fill="none" stroke="#38bdf8" stroke-width="3"/>
-    <circle cx="16" cy="16" r="4" fill="#10b981"/>
+    <circle cx="16" cy="16" r="15" fill="#141720" stroke="rgba(255,255,255,0.2)" stroke-width="1"/>
+    <circle cx="16" cy="16" r="6" fill="none" stroke="#38bdf8" stroke-width="2"/>
+    <circle cx="16" cy="16" r="2.2" fill="#22c55e"/>
   </svg>`;
   return nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
 }
@@ -141,6 +149,7 @@ function createDashboardWindow(): BrowserWindow {
     backgroundColor: isWin11 ? '#00000000' : '#1c1c1c',
     backgroundMaterial: isWin11 ? 'mica' : 'none',
     title: 'LTC 控制器输入法',
+    icon: loadAppIcon(256),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, '..', 'preload', 'preload.js'),
@@ -888,7 +897,7 @@ if (!gotLock) {
     overlayWindow = createOverlayWindow();
     dashboardWindow = createDashboardWindow();
 
-    tray = new Tray(createTrayIcon());
+    tray = new Tray(loadAppIcon(32));
     tray.setToolTip(`LTC 控制器双拼输入法 v${app.getVersion()}`);
     tray.on('double-click', () => {
       openDashboardOnTab();

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="baseDisc" cx="50%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#222632"/>
+      <stop offset="55%" stop-color="#141720"/>
+      <stop offset="100%" stop-color="#0b0d13"/>
+    </radialGradient>
+    <linearGradient id="sectorGlass" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.10)"/>
+      <stop offset="100%" stop-color="rgba(255,255,255,0.03)"/>
+    </linearGradient>
+    <radialGradient id="hubFill" cx="50%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#262c3a"/>
+      <stop offset="65%" stop-color="#13161f"/>
+      <stop offset="100%" stop-color="#0b0d12"/>
+    </radialGradient>
+    <linearGradient id="hubAccent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#22c55e"/>
+    </linearGradient>
+    <filter id="discShadow" x="-12%" y="-12%" width="124%" height="124%">
+      <feDropShadow dx="0" dy="5" stdDeviation="8" flood-color="#000000" flood-opacity="0.46"/>
+    </filter>
+    <filter id="glyphGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="3.2" flood-color="#000000" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <circle cx="256" cy="256" r="234" fill="url(#baseDisc)" stroke="rgba(255,255,255,0.18)" stroke-width="3" filter="url(#discShadow)"/>
+
+  <g>
+    <path d="M 190.90 47.95 A 218 218 0 0 1 321.10 47.95 Q 334.32 52.55 328.96 65.49 L 289.12 161.67 Q 283.76 174.60 270.20 171.18 A 86 86 0 0 0 241.80 171.18 Q 228.24 174.60 222.88 161.67 L 183.04 65.49 Q 177.68 52.55 190.90 47.95 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 190.90 47.95 A 218 218 0 0 1 321.10 47.95 Q 334.32 52.55 328.96 65.49 L 289.12 161.67 Q 283.76 174.60 270.20 171.18 A 86 86 0 0 0 241.80 171.18 Q 228.24 174.60 222.88 161.67 L 183.04 65.49 Q 177.68 52.55 190.90 47.95 Z" fill="rgba(58, 227, 180, 0.14)" opacity="0.52"/>
+    <polygon points="256.00,76.03 278.08,116.51 233.92,116.51" fill="none" stroke="#3ae3b4" stroke-width="9.5" stroke-linejoin="round" stroke-linecap="round" filter="url(#glyphGlow)"/>
+  </g>
+  <g>
+    <path d="M 357.08 62.85 A 218 218 0 0 1 449.15 154.92 Q 455.24 167.52 442.30 172.88 L 346.12 212.72 Q 333.19 218.08 326.02 206.07 A 86 86 0 0 0 305.93 185.98 Q 293.92 178.81 299.28 165.88 L 339.12 69.70 Q 344.48 56.76 357.08 62.85 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 357.08 62.85 A 218 218 0 0 1 449.15 154.92 Q 455.24 167.52 442.30 172.88 L 346.12 212.72 Q 333.19 218.08 326.02 206.07 A 86 86 0 0 0 305.93 185.98 Q 293.92 178.81 299.28 165.88 L 339.12 69.70 Q 344.48 56.76 357.08 62.85 Z" fill="rgba(64, 156, 255, 0.14)" opacity="0.52"/>
+    <text x="367.32" y="146.18" text-anchor="middle" dominant-baseline="central" fill="#409cff" font-family="'Segoe UI Variable Display', 'Segoe UI', Arial, sans-serif" font-size="56" font-weight="800" filter="url(#glyphGlow)">X</text>
+  </g>
+  <g>
+    <path d="M 464.05 190.90 A 218 218 0 0 1 464.05 321.10 Q 459.45 334.32 446.51 328.96 L 350.33 289.12 Q 337.40 283.76 340.82 270.20 A 86 86 0 0 0 340.82 241.80 Q 337.40 228.24 350.33 222.88 L 446.51 183.04 Q 459.45 177.68 464.05 190.90 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 464.05 190.90 A 218 218 0 0 1 464.05 321.10 Q 459.45 334.32 446.51 328.96 L 350.33 289.12 Q 337.40 283.76 340.82 270.20 A 86 86 0 0 0 340.82 241.80 Q 337.40 228.24 350.33 222.88 L 446.51 183.04 Q 459.45 177.68 464.05 190.90 Z" fill="rgba(255, 107, 107, 0.14)" opacity="0.52"/>
+    <circle cx="413.43" cy="256.00" r="21.16" fill="none" stroke="#ff6b6b" stroke-width="9.5" filter="url(#glyphGlow)"/>
+  </g>
+  <g>
+    <path d="M 449.15 357.08 A 218 218 0 0 1 357.08 449.15 Q 344.48 455.24 339.12 442.30 L 299.28 346.12 Q 293.92 333.19 305.93 326.02 A 86 86 0 0 0 326.02 305.93 Q 333.19 293.92 346.12 299.28 L 442.30 339.12 Q 455.24 344.48 449.15 357.08 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 449.15 357.08 A 218 218 0 0 1 357.08 449.15 Q 344.48 455.24 339.12 442.30 L 299.28 346.12 Q 293.92 333.19 305.93 326.02 A 86 86 0 0 0 326.02 305.93 Q 333.19 293.92 346.12 299.28 L 442.30 339.12 Q 455.24 344.48 449.15 357.08 Z" fill="rgba(255, 212, 59, 0.14)" opacity="0.52"/>
+    <text x="367.32" y="368.82" text-anchor="middle" dominant-baseline="central" fill="#ffd43b" font-family="'Segoe UI Variable Display', 'Segoe UI', Arial, sans-serif" font-size="56" font-weight="800" filter="url(#glyphGlow)">Y</text>
+  </g>
+  <g>
+    <path d="M 321.10 464.05 A 218 218 0 0 1 190.90 464.05 Q 177.68 459.45 183.04 446.51 L 222.88 350.33 Q 228.24 337.40 241.80 340.82 A 86 86 0 0 0 270.20 340.82 Q 283.76 337.40 289.12 350.33 L 328.96 446.51 Q 334.32 459.45 321.10 464.05 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 321.10 464.05 A 218 218 0 0 1 190.90 464.05 Q 177.68 459.45 183.04 446.51 L 222.88 350.33 Q 228.24 337.40 241.80 340.82 A 86 86 0 0 0 270.20 340.82 Q 283.76 337.40 289.12 350.33 L 328.96 446.51 Q 334.32 459.45 321.10 464.05 Z" fill="rgba(99, 179, 255, 0.14)" opacity="0.52"/>
+    <g stroke="#63b3ff" stroke-width="9.5" stroke-linecap="round" filter="url(#glyphGlow)">
+            <line x1="237.60" y1="395.03" x2="274.40" y2="431.83"/>
+            <line x1="274.40" y1="395.03" x2="237.60" y2="431.83"/>
+          </g>
+  </g>
+  <g>
+    <path d="M 154.92 449.15 A 218 218 0 0 1 62.85 357.08 Q 56.76 344.48 69.70 339.12 L 165.88 299.28 Q 178.81 293.92 185.98 305.93 A 86 86 0 0 0 206.07 326.02 Q 218.08 333.19 212.72 346.12 L 172.88 442.30 Q 167.52 455.24 154.92 449.15 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 154.92 449.15 A 218 218 0 0 1 62.85 357.08 Q 56.76 344.48 69.70 339.12 L 165.88 299.28 Q 178.81 293.92 185.98 305.93 A 86 86 0 0 0 206.07 326.02 Q 218.08 333.19 212.72 346.12 L 172.88 442.30 Q 167.52 455.24 154.92 449.15 Z" fill="rgba(255, 82, 82, 0.14)" opacity="0.52"/>
+    <text x="144.68" y="368.82" text-anchor="middle" dominant-baseline="central" fill="#ff5252" font-family="'Segoe UI Variable Display', 'Segoe UI', Arial, sans-serif" font-size="56" font-weight="800" filter="url(#glyphGlow)">B</text>
+  </g>
+  <g>
+    <path d="M 47.95 321.10 A 218 218 0 0 1 47.95 190.90 Q 52.55 177.68 65.49 183.04 L 161.67 222.88 Q 174.60 228.24 171.18 241.80 A 86 86 0 0 0 171.18 270.20 Q 174.60 283.76 161.67 289.12 L 65.49 328.96 Q 52.55 334.32 47.95 321.10 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 47.95 321.10 A 218 218 0 0 1 47.95 190.90 Q 52.55 177.68 65.49 183.04 L 161.67 222.88 Q 174.60 228.24 171.18 241.80 A 86 86 0 0 0 171.18 270.20 Q 174.60 283.76 161.67 289.12 L 65.49 328.96 Q 52.55 334.32 47.95 321.10 Z" fill="rgba(247, 120, 186, 0.14)" opacity="0.52"/>
+    <rect x="79.71" y="237.14" width="37.72" height="37.72" rx="4.5" fill="none" stroke="#f778ba" stroke-width="9.5" stroke-linejoin="round" filter="url(#glyphGlow)"/>
+  </g>
+  <g>
+    <path d="M 62.85 154.92 A 218 218 0 0 1 154.92 62.85 Q 167.52 56.76 172.88 69.70 L 212.72 165.88 Q 218.08 178.81 206.07 185.98 A 86 86 0 0 0 185.98 206.07 Q 178.81 218.08 165.88 212.72 L 69.70 172.88 Q 56.76 167.52 62.85 154.92 Z" fill="url(#sectorGlass)" stroke="rgba(255,255,255,0.13)" stroke-width="2"/>
+    <path d="M 62.85 154.92 A 218 218 0 0 1 154.92 62.85 Q 167.52 56.76 172.88 69.70 L 212.72 165.88 Q 218.08 178.81 206.07 185.98 A 86 86 0 0 0 185.98 206.07 Q 178.81 218.08 165.88 212.72 L 69.70 172.88 Q 56.76 167.52 62.85 154.92 Z" fill="rgba(56, 217, 108, 0.14)" opacity="0.52"/>
+    <text x="144.68" y="146.18" text-anchor="middle" dominant-baseline="central" fill="#38d96c" font-family="'Segoe UI Variable Display', 'Segoe UI', Arial, sans-serif" font-size="56" font-weight="800" filter="url(#glyphGlow)">A</text>
+  </g>
+
+  <circle cx="256" cy="256" r="72" fill="url(#hubFill)" stroke="rgba(255,255,255,0.22)" stroke-width="3"/>
+  <circle cx="256" cy="256" r="58" fill="none" stroke="url(#hubAccent)" stroke-width="5.5" opacity="0.92"/>
+  <circle cx="256" cy="256" r="16" fill="#f4f6fa" opacity="0.92"/>
+</svg>

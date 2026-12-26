@@ -37,6 +37,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { RadialWheel } from './RadialWheel';
+import appIconUrl from '../assets/app-icon.svg';
 
 interface DashboardViewProps {
   config: AppConfig;
@@ -900,11 +901,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="win11-card win11-card-pad about-hero">
                 <div className="about-hero-left">
                   <div className="about-logo" aria-hidden="true">
-                    <svg width="36" height="36" viewBox="0 0 32 32">
-                      <rect width="32" height="32" rx="8" fill="#0d1322" />
-                      <circle cx="16" cy="16" r="10.5" fill="none" stroke="#38bdf8" strokeWidth="3" />
-                      <circle cx="16" cy="16" r="4" fill="#10b981" />
-                    </svg>
+                    <img src={appIconUrl} width={44} height={44} alt="LTC Controller Input" />
                   </div>
                   <div className="about-hero-meta">
                     <div className="about-title-line">
