@@ -318,7 +318,7 @@ export class ControllerService {
         return {
           connected: true,
           kind: 'xbox',
-          name: `Xbox 控制器 (槽位 ${slot + 1})`,
+          name: `Xbox 手柄 ${slot + 1}`,
           leftStickX: lx,
           leftStickY: ly,
           rightStickX: rx,
@@ -396,13 +396,13 @@ export class ControllerService {
           let name = '';
           if (pid === DUALSENSE_PID) {
             kind = 'dualsense';
-            name = 'PlayStation DualSense (PS5)';
+            name = 'DualSense';
           } else if (pid === DUALSENSE_EDGE_PID) {
             kind = 'dualsense';
-            name = 'PlayStation DualSense Edge (PS5)';
+            name = 'DualSense Edge';
           } else if (pid === DS4_V1_PID || pid === DS4_V2_PID || pid === DS4_DONGLE_PID) {
             kind = 'dualshock4';
-            name = 'PlayStation DualShock 4 (PS4)';
+            name = 'DualShock 4';
           }
 
           if (kind) {

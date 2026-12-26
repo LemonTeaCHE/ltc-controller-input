@@ -10,8 +10,8 @@ export const IME_ACTION_LABELS: Record<
   dpad_right: { label: '十字键 右', buttonHint: '→', description: '' },
   commit_space: { label: '上屏', buttonHint: 'X / □', description: '' },
   backspace: { label: '退格 / 撤回', buttonHint: 'B / ○', description: '' },
-  enter: { label: '回车', buttonHint: 'Menu / Options', description: '' },
-  toggle_cn_en: { label: '中英切换', buttonHint: 'View / Create', description: '' },
+  enter: { label: '回车', buttonHint: 'Menu', description: '' },
+  toggle_cn_en: { label: '中英切换', buttonHint: 'View', description: '' },
 };
 
 export const DEFAULT_IME_KEYS: Record<ImeActionId, KeyStrokeSpec> = {

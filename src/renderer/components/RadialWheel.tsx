@@ -259,16 +259,8 @@ export const RadialWheel: React.FC<RadialWheelProps> = ({ state, compactPreview 
             cy={cy}
             r={hubR}
             fill={isPS ? '#121216' : '#161818'}
-            stroke={
-              isPS
-                ? state.step === 'final'
-                  ? '#0070d1'
-                  : 'rgba(255, 255, 255, 0.14)'
-                : state.step === 'final'
-                  ? '#107c10'
-                  : 'rgba(255, 255, 255, 0.12)'
-            }
-            strokeWidth="1.4"
+            stroke={isPS ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.12)'}
+            strokeWidth="1.2"
           />
 
           {state.stickMagnitude > 0.16 && (
@@ -333,17 +325,10 @@ export const RadialWheel: React.FC<RadialWheelProps> = ({ state, compactPreview 
     <div className={`compact-dock ${themeClass}`}>
       <div className="shoulder-layout">
         {renderShoulderKey('LT', 'pos-lt')}
-        <div
-          className={`dock-center-pill ${
-            state.step === 'final' ? 'is-final' : state.subMode === 'symbol' ? 'is-symbol' : ''
-          }`}
-        >
-          {stepLabel}
-        </div>
+        <div className="dock-center-pill">{stepLabel}</div>
         {renderShoulderKey('RT', 'pos-rt')}
 
         {renderShoulderKey('LB', 'pos-lb')}
-        <div className="dock-center-spacer" />
         {renderShoulderKey('RB', 'pos-rb')}
       </div>
 

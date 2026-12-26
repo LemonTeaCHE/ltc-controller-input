@@ -161,7 +161,7 @@ export const BUILTIN_SHUANGPIN_SCHEMES: ShuangpinScheme[] = [
   {
     id: 'microsoft',
     name: '微软双拼',
-    description: 'ud · pn · 零声母 O',
+    description: 'ud · pn · 零:O',
     initials: {
       ...BASE_SINGLE_INITIALS,
       zh: 'v',
@@ -321,7 +321,7 @@ export const BUILTIN_SHUANGPIN_SCHEMES: ShuangpinScheme[] = [
     return {
       id: 'sogou',
       name: '搜狗双拼',
-      description: 'ud · pn · 零声母 O',
+      description: 'ud · pn · 零:O',
       initials: {
         ...BASE_SINGLE_INITIALS,
         zh: 'v',

@@ -21,10 +21,10 @@ export interface SymbolDef {
 }
 
 export const INITIAL_WHEEL_META: Record<WheelTrigger, WheelGroupMeta> = {
-  LB: { trigger: 'LB', title: '唇音 · 舌尖', shortLabel: 'b-l' },
-  LT: { trigger: 'LT', title: '舌根 · 舌面', shortLabel: 'g-x' },
+  LB: { trigger: 'LB', title: '唇音舌尖', shortLabel: 'b-l' },
+  LT: { trigger: 'LT', title: '舌根舌面', shortLabel: 'g-x' },
   RB: { trigger: 'RB', title: '平翘舌音', shortLabel: 'zh-s' },
-  RT: { trigger: 'RT', title: '半元 · 零声母', shortLabel: 'y w 零' },
+  RT: { trigger: 'RT', title: '半元零声', shortLabel: 'y w 零' },
 };
 
 export const INITIAL_GROUPS: Record<WheelTrigger, InitialDef[]> = {
@@ -66,7 +66,7 @@ export const FINAL_WHEEL_META: Record<WheelTrigger, WheelGroupMeta> = {
   LB: { trigger: 'LB', title: '单韵母', shortLabel: 'a-er' },
   LT: { trigger: 'LT', title: '复韵母', shortLabel: 'ai-ue' },
   RB: { trigger: 'RB', title: '鼻韵母', shortLabel: 'an-ong' },
-  RT: { trigger: 'RT', title: '介音三拼', shortLabel: 'ia-uang' },
+  RT: { trigger: 'RT', title: '介音韵', shortLabel: 'ia-uang' },
 };
 
 export const FINAL_GROUPS: Record<WheelTrigger, FinalDef[]> = {

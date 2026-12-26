@@ -156,7 +156,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         active: true,
         activeTheme: previewTheme,
         activeTrigger: previewTrigger,
-        wheelTitle: previewTrigger === 'LB' ? '唇音 · 舌尖' : '',
+        wheelTitle: previewTrigger === 'LB' ? '唇音舌尖' : '',
         sectors:
           previewTrigger === 'LB'
             ? ['b', 'p', 'm', 'f', 'd', 't', 'n', 'l'].map((id, i) => ({
@@ -344,10 +344,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="combo-preset-bar">
                   <div className="chip-row">
                     {[
-                      { label: 'LB + LT + R3', btns: ['LB', 'LT', 'RS'] as ControllerButtonName[] },
-                      { label: 'RB + RT + L3', btns: ['RB', 'RT', 'LS'] as ControllerButtonName[] },
-                      { label: 'LB + L3 + R3', btns: ['LB', 'LS', 'RS'] as ControllerButtonName[] },
-                      { label: 'L3 + R3', btns: ['LS', 'RS'] as ControllerButtonName[] },
+                      { label: 'LB+LT+R3', btns: ['LB', 'LT', 'RS'] as ControllerButtonName[] },
+                      { label: 'RB+RT+L3', btns: ['RB', 'RT', 'LS'] as ControllerButtonName[] },
+                      { label: 'LB+L3+R3', btns: ['LB', 'LS', 'RS'] as ControllerButtonName[] },
+                      { label: 'L3+R3', btns: ['LS', 'RS'] as ControllerButtonName[] },
                     ].map((preset) => (
                       <button
                         key={preset.label}

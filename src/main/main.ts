@@ -22,7 +22,7 @@ import {
   WheelTrigger,
 } from '../shared/types';
 
-const OVERLAY_WIDTH = 396;
+const OVERLAY_WIDTH = 412;
 const OVERLAY_HEIGHT = 356;
 
 let overlayWindow: BrowserWindow | null = null;
@@ -109,10 +109,10 @@ function createOverlayWindow(): BrowserWindow {
 function createDashboardWindow(): BrowserWindow {
   const isWin11 = process.platform === 'win32';
   const win = new BrowserWindow({
-    width: 780,
-    height: 560,
-    minWidth: 680,
-    minHeight: 480,
+    width: 800,
+    height: 580,
+    minWidth: 740,
+    minHeight: 520,
     backgroundColor: isWin11 ? '#00000000' : '#1c1c1c',
     backgroundMaterial: isWin11 ? 'mica' : 'none',
     title: 'LTC 控制器输入法',
