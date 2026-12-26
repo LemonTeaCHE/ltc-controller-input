@@ -31,6 +31,7 @@ import {
 } from '../src/main/gamepadInterceptor';
 import {
   buildAdminRelaunchArgs,
+  buildFallbackAnchor,
   isGamepadVirtualKey,
   isUipiBlockedByPrivilege,
   SECURITY_MANDATORY_HIGH_RID,
@@ -646,6 +647,33 @@ describe('UIPI elevation detection and admin relaunch helpers', () => {
       const status = bridge.inspectWindowUipiBlock(fg);
       expect(typeof status.blocked).toBe('boolean');
       expect(typeof status.selfElevated).toBe('boolean');
+    } finally {
+      bridge.dispose();
+    }
+  });
+});
+
+describe('Multi-monitor foreground display overlay positioning', () => {
+  it('anchors overlay cleanly at bottom-center of negative-coordinate and standard displays', () => {
+    const leftVertical = { x: -1152, y: 0, width: 1152, height: 2008 };
+    expect(buildFallbackAnchor(leftVertical, 412, 356)).toEqual({ x: -782, y: 1624 });
+
+    const primary = { x: 0, y: 0, width: 1920, height: 1040 };
+    expect(buildFallbackAnchor(primary, 412, 356)).toEqual({ x: 754, y: 656 });
+  });
+
+  it('queries Win32 monitor info for the foreground window cleanly on Windows', () => {
+    if (process.platform !== 'win32') return;
+    const bridge = new Win32InputBridge();
+    try {
+      const fg = bridge.getForegroundWindow();
+      if (fg !== 0n) {
+        const monitorInfo = bridge.getMonitorInfoForWindow(fg);
+        if (monitorInfo) {
+          expect(monitorInfo.monitorRect.right).toBeGreaterThan(monitorInfo.monitorRect.left);
+          expect(monitorInfo.monitorRect.bottom).toBeGreaterThan(monitorInfo.monitorRect.top);
+        }
+      }
     } finally {
       bridge.dispose();
     }

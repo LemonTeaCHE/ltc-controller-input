@@ -68,7 +68,6 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   enableLightbar: true,
   stickDeadzone: 0.32,
   triggerThreshold: 0.45,
-  followCaret: true,
   interceptionMode: 'auto',
   focusShieldAutoEnter: false,
   autoCheckUpdates: true,

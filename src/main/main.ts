@@ -61,11 +61,15 @@ let lastBroadcastHash = '';
 
 let focusShieldActive = false;
 let focusShieldTargetHwnd: bigint = 0n;
+let lastOverlayDisplayId: number | null = null;
+let lastOverlayScaleFactor: number | null = null;
 let currentUipiStatus: UipiBlockStatus = {
   blocked: false,
   selfElevated: false,
   targetProcessName: null,
 };
+let lastUipiCheckFgHwnd: bigint = 0n;
+let lastUipiCheckAt = 0;
 let lastDriverSetupAttemptAt = 0;
 let pollingPaused = false;
 
@@ -241,43 +245,74 @@ function syncDriverPassthrough(physicalSnap: ControllerSnapshot, forceAttempt = 
   gamepadInterceptor.forwardSnapshotIfActive(physicalSnap);
 }
 
-function positionOverlayNearCaretOrFallback(overlayHeight = OVERLAY_HEIGHT): void {
-  if (!overlayWindow) return;
-  const config = configStore.get();
-  const cursorPoint = screen.getCursorScreenPoint();
-  const display = screen.getDisplayNearestPoint(cursorPoint);
-  const workArea = display.workArea;
+function captureForegroundTargetHwnd(): bigint {
+  const fg = win32Input.getForegroundWindow();
+  const overlayHwnd =
+    overlayWindow && !overlayWindow.isDestroyed()
+      ? win32Input.readNativeHwnd(overlayWindow.getNativeWindowHandle())
+      : 0n;
+  return fg !== 0n && fg !== overlayHwnd ? fg : 0n;
+}
 
-  let targetX: number;
-  let targetY: number;
+function positionOverlayOnForegroundDisplay(
+  targetHwnd: bigint,
+  overlayHeight = OVERLAY_HEIGHT,
+): void {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
 
-  const caretPhysical = config.followCaret ? win32Input.getForegroundCaretScreenPos() : null;
-  if (caretPhysical) {
-    const caretDip = screen.screenToDipPoint(caretPhysical);
-    const targetDisplay = screen.getDisplayNearestPoint(caretDip);
-    const wa = targetDisplay.workArea;
-    targetX = Math.round(caretDip.x - OVERLAY_WIDTH / 2);
-    targetY = Math.round(caretDip.y + 18);
-    if (targetY + overlayHeight > wa.y + wa.height - 8) {
-      targetY = Math.round(caretDip.y - overlayHeight - 28);
+  let targetDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  if (targetHwnd !== 0n) {
+    const monitorInfo = win32Input.getMonitorInfoForWindow(targetHwnd);
+    if (monitorInfo) {
+      const centerDip = screen.screenToDipPoint(monitorInfo.center);
+      targetDisplay = screen.getDisplayNearestPoint(centerDip);
     }
-    targetX = Math.max(wa.x + 8, Math.min(wa.x + wa.width - OVERLAY_WIDTH - 8, targetX));
-    targetY = Math.max(wa.y + 8, Math.min(wa.y + wa.height - overlayHeight - 8, targetY));
-  } else {
-    const fallback = buildFallbackAnchor(workArea, OVERLAY_WIDTH, overlayHeight);
-    targetX = fallback.x;
-    targetY = fallback.y;
   }
 
-  overlayWindow.setBounds(
-    {
-      x: targetX,
-      y: targetY,
-      width: OVERLAY_WIDTH,
-      height: overlayHeight,
-    },
-    false,
-  );
+  const anchor = buildFallbackAnchor(targetDisplay.workArea, OVERLAY_WIDTH, overlayHeight);
+  const bounds = {
+    x: anchor.x,
+    y: anchor.y,
+    width: OVERLAY_WIDTH,
+    height: overlayHeight,
+  };
+
+  const dpiChanged =
+    lastOverlayDisplayId !== null &&
+    lastOverlayDisplayId !== targetDisplay.id &&
+    lastOverlayScaleFactor !== targetDisplay.scaleFactor;
+
+  overlayWindow.setBounds(bounds, false);
+  if (dpiChanged) {
+    overlayWindow.setBounds(bounds, false);
+  }
+
+  lastOverlayDisplayId = targetDisplay.id;
+  lastOverlayScaleFactor = targetDisplay.scaleFactor;
+}
+
+function revealActiveOverlay(useFocusShield: boolean): void {
+  if (!overlayWindow || overlayWindow.isDestroyed()) return;
+  const overlayHwnd = win32Input.readNativeHwnd(overlayWindow.getNativeWindowHandle());
+  if (useFocusShield) {
+    overlayWindow.setFocusable(true);
+    overlayWindow.setIgnoreMouseEvents(false);
+    win32Input.makeWindowFocusable(overlayWindow.getNativeWindowHandle());
+    overlayWindow.show();
+    overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+    overlayWindow.moveTop();
+    win32Input.focusWindow(overlayHwnd);
+    overlayWindow.focus();
+    overlayWindow.webContents.focus();
+    overlayWindow.webContents.send('focus-shield:focus');
+  } else {
+    overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+    overlayWindow.setFocusable(false);
+    win32Input.makeWindowNonActivating(overlayWindow.getNativeWindowHandle());
+    overlayWindow.showInactive();
+    overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+    overlayWindow.moveTop();
+  }
 }
 
 function executeEffects(effects: MachineEffect[]): void {
@@ -312,40 +347,22 @@ function executeEffects(effects: MachineEffect[]): void {
           const useFocusShield = status.effectiveLayer === 'focus_shield';
 
           if (overlayWindow && !overlayWindow.isDestroyed()) {
-            const fg = win32Input.getForegroundWindow();
-            const overlayHwnd = win32Input.readNativeHwnd(overlayWindow.getNativeWindowHandle());
-            const targetHwnd = fg !== 0n && fg !== overlayHwnd ? fg : 0n;
+            const targetHwnd = captureForegroundTargetHwnd();
+            lastUipiCheckFgHwnd = targetHwnd;
+            lastUipiCheckAt = Date.now();
             currentUipiStatus = win32Input.inspectWindowUipiBlock(targetHwnd);
 
-            if (useFocusShield) {
-              if (targetHwnd !== 0n) {
-                focusShieldTargetHwnd = targetHwnd;
-              }
-              focusShieldActive = true;
-              positionOverlayNearCaretOrFallback(OVERLAY_HEIGHT_FOCUS_SHIELD);
-              overlayWindow.setFocusable(true);
-              overlayWindow.setIgnoreMouseEvents(false);
-              win32Input.makeWindowFocusable(overlayWindow.getNativeWindowHandle());
-              overlayWindow.show();
-              overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-              overlayWindow.moveTop();
-              win32Input.focusWindow(overlayHwnd);
-              overlayWindow.focus();
-              overlayWindow.webContents.focus();
-              overlayWindow.webContents.send('focus-shield:focus');
-            } else {
-              focusShieldActive = false;
-              focusShieldTargetHwnd = 0n;
-              positionOverlayNearCaretOrFallback(OVERLAY_HEIGHT);
-              overlayWindow.setIgnoreMouseEvents(true, { forward: true });
-              overlayWindow.setFocusable(false);
-              win32Input.makeWindowNonActivating(overlayWindow.getNativeWindowHandle());
-              overlayWindow.showInactive();
-              overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-              overlayWindow.moveTop();
-            }
+            focusShieldActive = useFocusShield;
+            focusShieldTargetHwnd = useFocusShield ? targetHwnd : 0n;
+
+            positionOverlayOnForegroundDisplay(
+              targetHwnd,
+              useFocusShield ? OVERLAY_HEIGHT_FOCUS_SHIELD : OVERLAY_HEIGHT,
+            );
+            revealActiveOverlay(useFocusShield);
           }
         } else {
+          lastUipiCheckFgHwnd = 0n;
           currentUipiStatus = {
             blocked: false,
             selfElevated: win32Input.isCurrentProcessElevated(),
@@ -501,6 +518,19 @@ function startPollingLoop(): void {
     }
     if (!simState.active) {
       syncDriverPassthrough(physicalSnap);
+    }
+    // Quietly refresh UIPI warning if user clicks another window while overlay is open
+    // (without moving/jumping the overlay).
+    if (stateMachine.isActive() && !focusShieldActive) {
+      const now = Date.now();
+      if (now - lastUipiCheckAt >= 300) {
+        lastUipiCheckAt = now;
+        const fg = captureForegroundTargetHwnd();
+        if (fg !== 0n && fg !== lastUipiCheckFgHwnd) {
+          lastUipiCheckFgHwnd = fg;
+          currentUipiStatus = win32Input.inspectWindowUipiBlock(fg);
+        }
+      }
     }
     broadcastState(false);
   }, 8);

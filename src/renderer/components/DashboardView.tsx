@@ -879,23 +879,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 </div>
                 <div className="win11-row">
                   <div className="title-with-tip">
-                    <span className="win11-row-title">跟随输入光标</span>
-                    <InfoTip heading="跟随输入光标" placement="bottom">
-                      <p className="info-tip-desc">
-                        优先通过 <strong>Win32</strong> 与 <strong>Windows UI Automation</strong> 获取当前输入光标（支持浏览器、Electron、VS Code、QQ/微信与 WinUI 等现代应用）。
-                      </p>
-                      <p className="info-tip-desc">
-                        无法读取光标或关闭本选项时，自动落在<strong>前台窗口所在屏幕</strong>底部居中，不受鼠标所在屏影响。
-                      </p>
-                    </InfoTip>
-                  </div>
-                  <Win11Toggle
-                    checked={config.followCaret}
-                    onChange={(v) => onUpdateConfig({ followCaret: v })}
-                  />
-                </div>
-                <div className="win11-row">
-                  <div className="title-with-tip">
                     <span className="win11-row-title">震动反馈</span>
                     <InfoTip heading="震动反馈" placement="bottom">
                       <p className="info-tip-desc">

@@ -219,7 +219,6 @@ export interface AppConfig {
   enableLightbar: boolean;
   stickDeadzone: number;
   triggerThreshold: number;
-  followCaret: boolean;
   interceptionMode: InterceptionMode;
   focusShieldAutoEnter: boolean;
   autoCheckUpdates: boolean;
@@ -273,8 +272,14 @@ export interface OverlayViewState {
   uipiStatus?: UipiBlockStatus;
 }
 
-export interface CaretAnchor {
+export interface ScreenPoint {
   x: number;
   y: number;
-  source: 'caret' | 'fallback';
+}
+
+export interface ScreenRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
 }

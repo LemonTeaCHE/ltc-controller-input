@@ -1,6 +1,11 @@
 import path from 'path';
 import koffi from 'koffi';
-import { CaretAnchor, KeyStrokeSpec, UipiBlockStatus } from '../shared/types';
+import {
+  KeyStrokeSpec,
+  ScreenPoint,
+  ScreenRect,
+  UipiBlockStatus,
+} from '../shared/types';
 
 const INPUT_KEYBOARD = 1;
 const KEYEVENTF_EXTENDEDKEY = 0x0001;
@@ -25,6 +30,7 @@ const SW_SHOW = 5;
 const SW_RESTORE = 9;
 const ASFW_ANY = 0xffffffff;
 const VK_UNASSIGNED_WAKE = 0xe8;
+const MONITOR_DEFAULTTONEAREST = 2;
 
 const ERROR_ACCESS_DENIED = 5;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
@@ -54,11 +60,12 @@ interface Win32User32 {
   BringWindowToTop: (hwnd: number | bigint) => number;
   ShowWindow: (hwnd: number | bigint, nCmdShow: number) => number;
   IsIconic: (hwnd: number | bigint) => number;
+  IsWindowVisible: (hwnd: number | bigint) => number;
   AttachThreadInput: (idAttach: number, idAttachTo: number, fAttach: number) => number;
   IsWindow: (hwnd: number | bigint) => number;
+  MonitorFromWindow: (hwnd: number | bigint, dwFlags: number) => number | bigint;
+  GetMonitorInfoW: (hMonitor: number | bigint, lpmi: Buffer) => number;
   GetWindowThreadProcessId: (hwnd: number | bigint, pidOut: Buffer | null) => number;
-  GetGUIThreadInfo: (idThread: number, lpgui: Buffer) => number;
-  ClientToScreen: (hwnd: number | bigint, lpPoint: Buffer) => number;
   GetWindowLongPtrW: (hwnd: number | bigint, nIndex: number) => number | bigint;
   SetWindowLongPtrW: (hwnd: number | bigint, nIndex: number, dwNewLong: number | bigint) => number | bigint;
   SetWindowPos: (
@@ -263,13 +270,14 @@ export class Win32InputBridge {
           BringWindowToTop: lib.func('int32 BringWindowToTop(uintptr hWnd)'),
           ShowWindow: lib.func('int32 ShowWindow(uintptr hWnd, int32 nCmdShow)'),
           IsIconic: lib.func('int32 IsIconic(uintptr hWnd)'),
+          IsWindowVisible: lib.func('int32 IsWindowVisible(uintptr hWnd)'),
           AttachThreadInput: lib.func('int32 AttachThreadInput(uint32 idAttach, uint32 idAttachTo, int32 fAttach)'),
           IsWindow: lib.func('int32 IsWindow(uintptr hWnd)'),
+          MonitorFromWindow: lib.func('uintptr MonitorFromWindow(uintptr hWnd, uint32 dwFlags)'),
+          GetMonitorInfoW: lib.func('int32 GetMonitorInfoW(uintptr hMonitor, uint8 *lpmi)'),
           GetWindowThreadProcessId: lib.func(
             'uint32 GetWindowThreadProcessId(uintptr hWnd, uint8 *lpdwProcessId)',
           ),
-          GetGUIThreadInfo: lib.func('int32 GetGUIThreadInfo(uint32 idThread, uint8 *lpgui)'),
-          ClientToScreen: lib.func('int32 ClientToScreen(uintptr hWnd, uint8 *lpPoint)'),
           GetWindowLongPtrW: lib.func('intptr GetWindowLongPtrW(uintptr hWnd, int32 nIndex)'),
           SetWindowLongPtrW: lib.func(
             'intptr SetWindowLongPtrW(uintptr hWnd, int32 nIndex, intptr dwNewLong)',
@@ -829,40 +837,46 @@ export class Win32InputBridge {
     }
   }
 
-  public getForegroundCaretScreenPos(): { x: number; y: number } | null {
-    if (!this.user32 || !this.isX64) return null;
+  public getMonitorInfoForWindow(
+    hwnd: bigint,
+  ): { monitorRect: ScreenRect; workRect: ScreenRect; center: ScreenPoint } | null {
+    if (!this.user32 || hwnd === 0n) return null;
     try {
-      const fgHwnd = this.user32.GetForegroundWindow();
-      if (!fgHwnd || BigInt(fgHwnd) === 0n) return null;
+      if (this.user32.IsWindow(hwnd) === 0) return null;
+      if (this.user32.IsWindowVisible(hwnd) === 0) return null;
+      if (this.user32.IsIconic(hwnd) !== 0) return null;
 
-      const tid = this.user32.GetWindowThreadProcessId(fgHwnd, null);
-      if (!tid) return null;
+      const hMonitorRaw = this.user32.MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      const hMonitor = hMonitorRaw ? BigInt(hMonitorRaw) : 0n;
+      if (hMonitor === 0n) return null;
 
-      const gui = Buffer.alloc(72);
-      gui.writeUInt32LE(72, 0);
-      const ok = this.user32.GetGUIThreadInfo(tid, gui);
-      if (!ok) return null;
+      const miBuf = Buffer.alloc(40);
+      miBuf.writeUInt32LE(40, 0);
+      if (this.user32.GetMonitorInfoW(hMonitor, miBuf) === 0) return null;
 
-      const hwndCaret = gui.readBigUInt64LE(48);
-      if (hwndCaret === 0n) return null;
-
-      const left = gui.readInt32LE(56);
-      const top = gui.readInt32LE(60);
-      const right = gui.readInt32LE(64);
-      const bottom = gui.readInt32LE(68);
-      if (left === 0 && top === 0 && right === 0 && bottom === 0) {
+      const monitorRect: ScreenRect = {
+        left: miBuf.readInt32LE(4),
+        top: miBuf.readInt32LE(8),
+        right: miBuf.readInt32LE(12),
+        bottom: miBuf.readInt32LE(16),
+      };
+      const workRect: ScreenRect = {
+        left: miBuf.readInt32LE(20),
+        top: miBuf.readInt32LE(24),
+        right: miBuf.readInt32LE(28),
+        bottom: miBuf.readInt32LE(32),
+      };
+      if (monitorRect.right <= monitorRect.left || monitorRect.bottom <= monitorRect.top) {
         return null;
       }
 
-      const pt = Buffer.alloc(8);
-      pt.writeInt32LE(left, 0);
-      pt.writeInt32LE(bottom, 4);
-      const converted = this.user32.ClientToScreen(hwndCaret, pt);
-      if (!converted) return null;
-
       return {
-        x: pt.readInt32LE(0),
-        y: pt.readInt32LE(4),
+        monitorRect,
+        workRect,
+        center: {
+          x: Math.round((monitorRect.left + monitorRect.right) / 2),
+          y: Math.round((monitorRect.top + monitorRect.bottom) / 2),
+        },
       };
     } catch {
       return null;
@@ -874,10 +888,9 @@ export function buildFallbackAnchor(
   workArea: { x: number; y: number; width: number; height: number },
   overlayWidth: number,
   overlayHeight: number,
-): CaretAnchor {
+): ScreenPoint {
   return {
     x: Math.round(workArea.x + (workArea.width - overlayWidth) / 2),
     y: Math.round(workArea.y + workArea.height - overlayHeight - 28),
-    source: 'fallback',
   };
 }

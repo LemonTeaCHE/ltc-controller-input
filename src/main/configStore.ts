@@ -18,10 +18,11 @@ export class ConfigStore {
     try {
       if (fs.existsSync(this.filePath)) {
         const raw = fs.readFileSync(this.filePath, 'utf-8');
-        const parsed = JSON.parse(raw) as Partial<AppConfig>;
+        const parsed = JSON.parse(raw) as Partial<AppConfig> & { followCaret?: unknown };
+        const { followCaret: _removedFollowCaret, ...cleanParsed } = parsed;
         return {
           ...DEFAULT_APP_CONFIG,
-          ...parsed,
+          ...cleanParsed,
           bindings: {
             ...DEFAULT_APP_CONFIG.bindings,
             ...(parsed.bindings ?? {}),
