@@ -65,32 +65,32 @@ export const ButtonGlyph: React.FC<ButtonGlyphProps> = ({ button, theme, size = 
     if (button === 'A') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <path d="M8.4 8.4L15.6 15.6M15.6 8.4L8.4 15.6" stroke="#f4f4f6" strokeWidth="1.85" strokeLinecap="round" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+          <path d="M8.4 8.4L15.6 15.6M15.6 8.4L8.4 15.6" stroke="#78a9ff" strokeWidth="1.9" strokeLinecap="round" />
         </svg>
       );
     }
     if (button === 'B') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <circle cx="12" cy="12" r="4.6" fill="none" stroke="#f4f4f6" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+          <circle cx="12" cy="12" r="4.6" fill="none" stroke="#ff6b6b" strokeWidth="1.85" />
         </svg>
       );
     }
     if (button === 'X') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <rect x="7.9" y="7.9" width="8.2" height="8.2" rx="0.8" fill="none" stroke="#f4f4f6" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+          <rect x="7.9" y="7.9" width="8.2" height="8.2" rx="0.8" fill="none" stroke="#e887c8" strokeWidth="1.85" />
         </svg>
       );
     }
     if (button === 'Y') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <polygon points="12,6.8 17.1,15.5 6.9,15.5" fill="none" stroke="#f4f4f6" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.07)" stroke="rgba(255,255,255,0.28)" strokeWidth="1.2" />
+          <polygon points="12,6.8 17.1,15.5 6.9,15.5" fill="none" stroke="#42d3a5" strokeWidth="1.85" strokeLinejoin="round" />
         </svg>
       );
     }
