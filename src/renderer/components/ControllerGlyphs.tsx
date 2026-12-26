@@ -60,20 +60,20 @@ export function getButtonTextName(button: ControllerButtonName, theme: ActiveThe
   return xb[button];
 }
 
-export const ButtonGlyph: React.FC<ButtonGlyphProps> = ({ button, theme, size = 18 }) => {
+export const ButtonGlyph: React.FC<ButtonGlyphProps> = ({ button, theme, size = 16 }) => {
   if (theme === 'playstation') {
     if (button === 'A') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.2" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <path d="M8.5 8.5L15.5 15.5M15.5 8.5L8.5 15.5" stroke="#f4f4f6" strokeWidth="1.9" strokeLinecap="round" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
+          <path d="M8.4 8.4L15.6 15.6M15.6 8.4L8.4 15.6" stroke="#f4f4f6" strokeWidth="1.85" strokeLinecap="round" />
         </svg>
       );
     }
     if (button === 'B') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.2" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
           <circle cx="12" cy="12" r="4.6" fill="none" stroke="#f4f4f6" strokeWidth="1.8" />
         </svg>
       );
@@ -81,16 +81,16 @@ export const ButtonGlyph: React.FC<ButtonGlyphProps> = ({ button, theme, size = 
     if (button === 'X') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.2" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <rect x="8" y="8" width="8" height="8" rx="0.8" fill="none" stroke="#f4f4f6" strokeWidth="1.8" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
+          <rect x="7.9" y="7.9" width="8.2" height="8.2" rx="0.8" fill="none" stroke="#f4f4f6" strokeWidth="1.8" />
         </svg>
       );
     }
     if (button === 'Y') {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-          <circle cx="12" cy="12" r="10.2" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
-          <polygon points="12,7.2 16.6,15.3 7.4,15.3" fill="none" stroke="#f4f4f6" strokeWidth="1.8" strokeLinejoin="round" />
+          <circle cx="12" cy="12" r="10.25" fill="rgba(255,255,255,0.08)" stroke="rgba(255,255,255,0.68)" strokeWidth="1.25" />
+          <polygon points="12,6.8 17.1,15.5 6.9,15.5" fill="none" stroke="#f4f4f6" strokeWidth="1.8" strokeLinejoin="round" />
         </svg>
       );
     }
@@ -107,11 +107,12 @@ export const ButtonGlyph: React.FC<ButtonGlyphProps> = ({ button, theme, size = 
   if (face) {
     return (
       <svg width={size} height={size} viewBox="0 0 24 24" className="glyph-svg">
-        <circle cx="12" cy="12" r="10.2" fill={face.bg} />
+        <circle cx="12" cy="12" r="10.25" fill={face.bg} />
         <text
           x="12"
-          y="15.8"
+          y="12.4"
           textAnchor="middle"
+          dominantBaseline="central"
           fontSize="11.5"
           fontWeight="700"
           fill={face.fg}

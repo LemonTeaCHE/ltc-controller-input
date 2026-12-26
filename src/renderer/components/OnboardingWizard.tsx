@@ -67,7 +67,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
         {step === 1 && (
           <div>
-            <h1 className="win11-page-title" style={{ fontSize: 18, marginBottom: 12 }}>
+            <h1 className="win11-page-title" style={{ fontSize: 18, marginBottom: 14 }}>
               选择本机输入方案
             </h1>
             <div className="scheme-grid">
@@ -84,7 +84,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               ))}
             </div>
 
-            <div className="win11-row" style={{ marginTop: 10 }}>
+            <div className="scheme-footer">
               <div className="chip-row">
                 <span className="key-chip">
                   双拼 →{' '}
@@ -105,7 +105,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             </div>
 
             {showJson && (
-              <div style={{ marginTop: 8 }}>
+              <div style={{ marginTop: 10 }}>
                 <textarea
                   rows={5}
                   className="w11-textarea"
@@ -114,7 +114,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                   onChange={(e) => setJsonInput(e.target.value)}
                 />
                 {importErr && <div className="error-text">{importErr}</div>}
-                <div style={{ marginTop: 6 }}>
+                <div style={{ marginTop: 8 }}>
                   <button type="button" className="w11-btn w11-btn-accent w11-btn-sm" onClick={handleImport}>
                     导入
                   </button>
@@ -126,7 +126,7 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
         {step === 2 && (
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <div className="win11-section-head first" style={{ marginBottom: 10 }}>
               <h1 className="win11-page-title" style={{ fontSize: 18, margin: 0 }}>
                 快捷键映射
               </h1>
@@ -135,22 +135,20 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
                 className="w11-btn w11-btn-sm"
                 onClick={() => onUpdateConfig({ imeKeys: { ...DEFAULT_IME_KEYS } })}
               >
-                <RotateCcw size={12} /> 默认
+                <RotateCcw size={12} /> 恢复默认
               </button>
             </div>
 
             <div className="key-grid">
               {(Object.keys(IME_ACTION_LABELS) as ImeActionId[]).map((actionId) => (
                 <div key={actionId} className="win11-row">
-                  <div>
+                  <div className="key-label-group">
                     <span className="win11-row-title">{IME_ACTION_LABELS[actionId].label}</span>
-                    <span className="win11-row-sub" style={{ marginLeft: 6 }}>
-                      {IME_ACTION_LABELS[actionId].buttonHint}
-                    </span>
+                    <span className="win11-row-sub">{IME_ACTION_LABELS[actionId].buttonHint}</span>
                   </div>
                   <select
                     className="w11-select"
-                    style={{ width: 118 }}
+                    style={{ width: 124 }}
                     value={config.imeKeys[actionId]?.key ?? DEFAULT_IME_KEYS[actionId].key}
                     onChange={(e) =>
                       onUpdateConfig({
@@ -173,14 +171,14 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
 
         {step === 3 && (
           <div>
-            <h1 className="win11-page-title" style={{ fontSize: 18, marginBottom: 12 }}>
+            <h1 className="win11-page-title" style={{ fontSize: 18, marginBottom: 10 }}>
               手柄检测与试打
             </h1>
 
             <div className="win11-row">
-              <div className="win11-row-title">
+              <span className="win11-row-title">
                 {viewState?.controllerConnected ? viewState.controllerName : '未检测到手柄'}
-              </div>
+              </span>
               <button
                 type="button"
                 className={`w11-btn w11-btn-sm ${viewState?.active ? 'w11-btn-danger' : 'w11-btn-accent'}`}
@@ -191,19 +189,19 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
             </div>
 
             <div className="win11-row">
-              <div className="win11-row-title">唤起组合键</div>
+              <span className="win11-row-title">唤起组合键</span>
               <span className="key-chip">
                 {config.activationCombos[0]?.buttons.join(' + ') ?? 'LB + LT + RS'}
               </span>
             </div>
 
             <div className="win11-row">
-              <div className="win11-row-title">试打</div>
+              <span className="win11-row-title">试打</span>
               <input
                 type="text"
                 className="w11-input"
-                style={{ width: 320 }}
-                placeholder="点此聚焦后用手柄试打..."
+                style={{ width: 280 }}
+                placeholder="聚焦后用手柄试打..."
                 value={testText}
                 onChange={(e) => setTestText(e.target.value)}
               />

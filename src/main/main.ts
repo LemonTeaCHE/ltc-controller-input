@@ -22,8 +22,8 @@ import {
   WheelTrigger,
 } from '../shared/types';
 
-const OVERLAY_WIDTH = 360;
-const OVERLAY_HEIGHT = 330;
+const OVERLAY_WIDTH = 396;
+const OVERLAY_HEIGHT = 356;
 
 let overlayWindow: BrowserWindow | null = null;
 let dashboardWindow: BrowserWindow | null = null;

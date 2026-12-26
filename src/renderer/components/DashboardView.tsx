@@ -89,7 +89,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [savedNotice, setSavedNotice] = useState(false);
 
   const [previewTheme, setPreviewTheme] = useState<'playstation' | 'xbox'>('playstation');
-  const [previewTrigger, setPreviewTrigger] = useState<WheelTrigger | null>(null);
+  const [previewTrigger, setPreviewTrigger] = useState<WheelTrigger | null>('LB');
 
   useEffect(() => {
     const primary = config.activationCombos[0];
@@ -156,24 +156,21 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         active: true,
         activeTheme: previewTheme,
         activeTrigger: previewTrigger,
-        wheelTitle: previewTrigger === 'RB' ? '平翘舌音' : previewTrigger === 'LB' ? '唇音·舌尖' : '',
+        wheelTitle: previewTrigger === 'LB' ? '唇音 · 舌尖' : '',
         sectors:
-          previewTrigger === 'RB'
-            ? ['zh', 'ch', 'sh', 'r', 'z', 'c', 's'].map((id, i) => ({
+          previewTrigger === 'LB'
+            ? ['b', 'p', 'm', 'f', 'd', 't', 'n', 'l'].map((id, i) => ({
                 id,
                 label: id,
+                hint: config.showKeyHints ? id.toUpperCase() : undefined,
                 slotIndex: i,
                 visible: true,
               }))
-            : previewTrigger === 'LB'
-              ? ['b', 'p', 'm', 'f', 'd', 't', 'n', 'l'].map((id, i) => ({
-                  id,
-                  label: id,
-                  slotIndex: i,
-                  visible: true,
-                }))
-              : [],
-        selectedSlotIndex: previewTrigger ? 2 : null,
+            : [],
+        selectedSlotIndex: previewTrigger ? 6 : null,
+        stickX: previewTrigger ? -0.9 : 0,
+        stickY: 0,
+        stickMagnitude: previewTrigger ? 0.9 : 0,
       }
     : null;
 
@@ -223,356 +220,385 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </aside>
 
       <main className="win11-content">
-        {tab === 'general' && (
-          <div>
-            <h1 className="win11-page-title">常规</h1>
+        <div className="win11-inner">
+          {tab === 'general' && (
+            <div>
+              <h1 className="win11-page-title">常规</h1>
 
-            <div className="win11-section-label">双拼 / 全拼方案</div>
-            <div className="win11-card win11-card-pad">
-              <div className="scheme-grid">
-                {schemes.map((s) => {
-                  const isCustom = config.customSchemes.some((cs) => cs.id === s.id);
-                  return (
-                    <div
-                      key={s.id}
-                      className={`scheme-tile ${config.schemeId === s.id ? 'selected' : ''}`}
-                      onClick={() => onUpdateConfig({ schemeId: s.id })}
-                    >
-                      <div className="scheme-tile-name" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span>{s.name}</span>
-                        {isCustom && (
-                          <button
-                            type="button"
-                            className="w11-btn w11-btn-danger w11-btn-sm"
-                            style={{ height: 20, padding: '0 4px' }}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onDeleteScheme(s.id);
-                            }}
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        )}
+              <div className="win11-section-head first">
+                <span className="win11-section-label">双拼 / 全拼方案</span>
+              </div>
+              <div className="win11-card win11-card-pad">
+                <div className="scheme-grid">
+                  {schemes.map((s) => {
+                    const isCustom = config.customSchemes.some((cs) => cs.id === s.id);
+                    return (
+                      <div
+                        key={s.id}
+                        className={`scheme-tile ${config.schemeId === s.id ? 'selected' : ''}`}
+                        onClick={() => onUpdateConfig({ schemeId: s.id })}
+                      >
+                        <div className="scheme-tile-head">
+                          <span className="scheme-tile-name">{s.name}</span>
+                          {isCustom && (
+                            <button
+                              type="button"
+                              className="w11-btn w11-btn-danger w11-btn-sm"
+                              style={{ height: 20, padding: '0 5px' }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDeleteScheme(s.id);
+                              }}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          )}
+                        </div>
+                        <div className="scheme-tile-meta">{s.description}</div>
                       </div>
-                      <div className="scheme-tile-meta">{s.description}</div>
+                    );
+                  })}
+                </div>
+
+                <div className="scheme-footer">
+                  <div className="chip-row">
+                    <span className="key-chip">
+                      双拼 →{' '}
+                      {resolveFullSyllableKeys(currentScheme, 'sh', 'uang') +
+                        resolveFullSyllableKeys(currentScheme, 'p', 'in')}
+                    </span>
+                    <span className="key-chip">
+                      昂 → {resolveFullSyllableKeys(currentScheme, 'zero', 'ang')}
+                    </span>
+                    <span className="key-chip">
+                      女 → {resolveFullSyllableKeys(currentScheme, 'n', 'v')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="w11-btn w11-btn-sm"
+                    onClick={() => setShowJson((v) => !v)}
+                  >
+                    <Upload size={13} /> 导入 JSON
+                  </button>
+                </div>
+
+                {showJson && (
+                  <div style={{ marginTop: 12 }}>
+                    <textarea
+                      rows={5}
+                      className="w11-textarea"
+                      placeholder='{"name":"自定义","initials":{...},"finals":{...},"zeroInitial":{...}}'
+                      value={jsonInput}
+                      onChange={(e) => setJsonInput(e.target.value)}
+                    />
+                    {importErr && <div className="error-text">{importErr}</div>}
+                    <div style={{ marginTop: 8 }}>
+                      <button type="button" className="w11-btn w11-btn-accent w11-btn-sm" onClick={handleImportJson}>
+                        导入
+                      </button>
                     </div>
-                  );
-                })}
+                  </div>
+                )}
               </div>
 
-              <div className="win11-row" style={{ marginTop: 10, paddingBottom: 0 }}>
-                <div className="chip-row">
-                  <span className="key-chip">
-                    双拼 →{' '}
-                    {resolveFullSyllableKeys(currentScheme, 'sh', 'uang') +
-                      resolveFullSyllableKeys(currentScheme, 'p', 'in')}
-                  </span>
-                  <span className="key-chip">
-                    昂 → {resolveFullSyllableKeys(currentScheme, 'zero', 'ang')}
-                  </span>
-                  <span className="key-chip">
-                    女 → {resolveFullSyllableKeys(currentScheme, 'n', 'v')}
-                  </span>
+              <div className="win11-section-head">
+                <span className="win11-section-label">测试</span>
+              </div>
+              <div className="win11-card">
+                <div className="win11-row">
+                  <span className="win11-row-title">试打</span>
+                  <input
+                    type="text"
+                    className="w11-input"
+                    style={{ width: 280 }}
+                    placeholder="聚焦后用手柄输入..."
+                    value={testText}
+                    onChange={(e) => setTestText(e.target.value)}
+                  />
                 </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">当前按下</span>
+                  <div className="chip-row">
+                    {viewState && viewState.pressedButtons.length > 0 ? (
+                      viewState.pressedButtons.map((b) => (
+                        <span key={b} className="key-chip lit">{b}</span>
+                      ))
+                    ) : (
+                      <span className="win11-row-sub">无</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'keys' && (
+            <div>
+              <h1 className="win11-page-title">按键</h1>
+
+              <div className="win11-section-head first">
+                <span className="win11-section-label">唤起 / 关闭组合键</span>
+              </div>
+              <div className="win11-card win11-card-pad">
+                <div className="combo-preset-bar">
+                  <div className="chip-row">
+                    {[
+                      { label: 'LB + LT + R3', btns: ['LB', 'LT', 'RS'] as ControllerButtonName[] },
+                      { label: 'RB + RT + L3', btns: ['RB', 'RT', 'LS'] as ControllerButtonName[] },
+                      { label: 'LB + L3 + R3', btns: ['LB', 'LS', 'RS'] as ControllerButtonName[] },
+                      { label: 'L3 + R3', btns: ['LS', 'RS'] as ControllerButtonName[] },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        className="w11-btn w11-btn-sm"
+                        onClick={() => handleSavePrimaryCombo(preset.btns)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`w11-btn w11-btn-sm ${recordingCombo ? 'w11-btn-danger' : ''}`}
+                    onClick={() => setRecordingCombo((r) => !r)}
+                  >
+                    {recordingCombo ? '请同时按键...' : '手柄录制'}
+                  </button>
+                </div>
+
+                <div className="combo-editor-bar">
+                  <select
+                    className="w11-select combo-select"
+                    value={comboBtn1}
+                    onChange={(e) => setComboBtn1(e.target.value as ControllerButtonName)}
+                  >
+                    {ALL_BUTTONS.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                  <span className="combo-plus">+</span>
+                  <select
+                    className="w11-select combo-select"
+                    value={comboBtn2}
+                    onChange={(e) => setComboBtn2(e.target.value as ControllerButtonName)}
+                  >
+                    {ALL_BUTTONS.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                  <span className="combo-plus">+</span>
+                  <select
+                    className="w11-select combo-select"
+                    value={comboBtn3}
+                    onChange={(e) => setComboBtn3(e.target.value as ControllerButtonName | 'NONE')}
+                  >
+                    <option value="NONE">无</option>
+                    {ALL_BUTTONS.map((b) => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                  <button
+                    type="button"
+                    className="w11-btn w11-btn-accent combo-save-btn"
+                    onClick={() => handleSavePrimaryCombo()}
+                  >
+                    {savedNotice ? '已保存' : '保存'}
+                  </button>
+                </div>
+
+                <div className="combo-hold-row">
+                  <span className="win11-row-title">按住触发时长</span>
+                  <div className="w11-range-wrap">
+                    <input
+                      type="range"
+                      className="w11-range"
+                      min={0}
+                      max={400}
+                      step={20}
+                      value={comboHoldMs}
+                      onChange={(e) => setComboHoldMs(parseInt(e.target.value, 10))}
+                    />
+                    <span className="w11-range-val">{comboHoldMs} ms</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="win11-section-head">
+                <span className="win11-section-label">键盘映射</span>
                 <button
                   type="button"
                   className="w11-btn w11-btn-sm"
-                  onClick={() => setShowJson((v) => !v)}
+                  onClick={() => onUpdateConfig({ imeKeys: { ...DEFAULT_IME_KEYS } })}
                 >
-                  <Upload size={13} /> 导入 JSON
+                  <RotateCcw size={12} /> 恢复默认
                 </button>
               </div>
+              <div className="win11-card">
+                <div className="key-grid">
+                  {(Object.keys(IME_ACTION_LABELS) as ImeActionId[]).map((actionId) => (
+                    <div key={actionId} className="win11-row">
+                      <div className="key-label-group">
+                        <span className="win11-row-title">{IME_ACTION_LABELS[actionId].label}</span>
+                        <span className="win11-row-sub">{IME_ACTION_LABELS[actionId].buttonHint}</span>
+                      </div>
+                      <select
+                        className="w11-select"
+                        style={{ width: 124 }}
+                        value={config.imeKeys[actionId]?.key ?? DEFAULT_IME_KEYS[actionId].key}
+                        onChange={(e) =>
+                          onUpdateConfig({
+                            imeKeys: {
+                              ...config.imeKeys,
+                              [actionId]: { key: e.target.value },
+                            },
+                          })
+                        }
+                      >
+                        {KEY_CHOICES.map((k) => (
+                          <option key={k} value={k}>{k}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
 
-              {showJson && (
-                <div style={{ marginTop: 10 }}>
-                  <textarea
-                    rows={5}
-                    className="w11-textarea"
-                    placeholder='{"name":"自定义","initials":{...},"finals":{...},"zeroInitial":{...}}'
-                    value={jsonInput}
-                    onChange={(e) => setJsonInput(e.target.value)}
+          {tab === 'appearance' && (
+            <div>
+              <h1 className="win11-page-title">外观</h1>
+
+              <div className="win11-section-head first">
+                <span className="win11-section-label">显示与反馈</span>
+              </div>
+              <div className="win11-card">
+                <div className="win11-row">
+                  <span className="win11-row-title">主题</span>
+                  <select
+                    className="w11-select"
+                    style={{ width: 168 }}
+                    value={config.themePreference}
+                    onChange={(e) =>
+                      onUpdateConfig({ themePreference: e.target.value as ThemePreference })
+                    }
+                  >
+                    <option value="auto">自动识别手柄</option>
+                    <option value="playstation">PlayStation 5</option>
+                    <option value="xbox">Xbox</option>
+                  </select>
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">扇区双拼键位角标</span>
+                  <Win11Toggle
+                    checked={config.showKeyHints}
+                    onChange={(v) => onUpdateConfig({ showKeyHints: v })}
                   />
-                  {importErr && <div className="error-text">{importErr}</div>}
-                  <div style={{ marginTop: 6 }}>
-                    <button type="button" className="w11-btn w11-btn-accent w11-btn-sm" onClick={handleImportJson}>
-                      导入
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">跟随输入光标</span>
+                  <Win11Toggle
+                    checked={config.followCaret}
+                    onChange={(v) => onUpdateConfig({ followCaret: v })}
+                  />
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">震动反馈</span>
+                  <Win11Toggle
+                    checked={config.enableRumble}
+                    onChange={(v) => onUpdateConfig({ enableRumble: v })}
+                  />
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">PlayStation 灯条状态</span>
+                  <Win11Toggle
+                    checked={config.enableLightbar}
+                    onChange={(v) => onUpdateConfig({ enableLightbar: v })}
+                  />
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">摇杆死区</span>
+                  <div className="w11-range-wrap">
+                    <input
+                      type="range"
+                      className="w11-range"
+                      min={0.18}
+                      max={0.65}
+                      step={0.02}
+                      value={config.stickDeadzone}
+                      onChange={(e) => onUpdateConfig({ stickDeadzone: parseFloat(e.target.value) })}
+                    />
+                    <span className="w11-range-val">{Math.round(config.stickDeadzone * 100)}%</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="win11-section-head">
+                <span className="win11-section-label">样式预览</span>
+              </div>
+              <div className="preview-box">
+                <div className="preview-toolbar">
+                  <div className="segmented-group">
+                    <button
+                      type="button"
+                      className={`segmented-btn ${previewTheme === 'playstation' ? 'active' : ''}`}
+                      onClick={() => setPreviewTheme('playstation')}
+                    >
+                      PlayStation 5
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${previewTheme === 'xbox' ? 'active' : ''}`}
+                      onClick={() => setPreviewTheme('xbox')}
+                    >
+                      Xbox
+                    </button>
+                  </div>
+                  <div className="segmented-group">
+                    <button
+                      type="button"
+                      className={`segmented-btn ${previewTrigger === null ? 'active' : ''}`}
+                      onClick={() => setPreviewTrigger(null)}
+                    >
+                      待机态
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-btn ${previewTrigger === 'LB' ? 'active' : ''}`}
+                      onClick={() => setPreviewTrigger('LB')}
+                    >
+                      轮盘展开
                     </button>
                   </div>
                 </div>
-              )}
-            </div>
-
-            <div className="win11-section-label">测试</div>
-            <div className="win11-card">
-              <div className="win11-row">
-                <div className="win11-row-title">试打</div>
-                <input
-                  type="text"
-                  className="w11-input"
-                  style={{ width: 320 }}
-                  placeholder="聚焦后用手柄输入..."
-                  value={testText}
-                  onChange={(e) => setTestText(e.target.value)}
-                />
-              </div>
-              <div className="win11-row">
-                <div className="win11-row-title">当前按下</div>
-                <div className="chip-row">
-                  {viewState && viewState.pressedButtons.length > 0 ? (
-                    viewState.pressedButtons.map((b) => (
-                      <span key={b} className="key-chip lit">{b}</span>
-                    ))
-                  ) : (
-                    <span className="win11-row-sub">无</span>
-                  )}
+                <div className="preview-stage">
+                  {previewOverlayState && <RadialWheel state={previewOverlayState} compactPreview />}
                 </div>
               </div>
-            </div>
-          </div>
-        )}
 
-        {tab === 'keys' && (
-          <div>
-            <h1 className="win11-page-title">按键</h1>
-
-            <div className="win11-section-label">唤起 / 关闭组合键</div>
-            <div className="win11-card win11-card-pad">
-              <div className="chip-row" style={{ marginBottom: 10 }}>
-                {[
-                  { label: 'LB + LT + R3', btns: ['LB', 'LT', 'RS'] as ControllerButtonName[] },
-                  { label: 'RB + RT + L3', btns: ['RB', 'RT', 'LS'] as ControllerButtonName[] },
-                  { label: 'LB + L3 + R3', btns: ['LB', 'LS', 'RS'] as ControllerButtonName[] },
-                  { label: 'L3 + R3', btns: ['LS', 'RS'] as ControllerButtonName[] },
-                ].map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className="w11-btn w11-btn-sm"
-                    onClick={() => handleSavePrimaryCombo(preset.btns)}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className={`w11-btn w11-btn-sm ${recordingCombo ? 'w11-btn-danger' : ''}`}
-                  style={{ marginLeft: 'auto' }}
-                  onClick={() => setRecordingCombo((r) => !r)}
-                >
-                  {recordingCombo ? '请同时按下手柄键...' : '手柄录制'}
-                </button>
+              <div className="win11-section-head">
+                <span className="win11-section-label">其他</span>
               </div>
-
-              <div className="chip-row">
-                <select
-                  className="w11-select"
-                  value={comboBtn1}
-                  onChange={(e) => setComboBtn1(e.target.value as ControllerButtonName)}
-                >
-                  {ALL_BUTTONS.map((b) => <option key={b} value={b}>{b}</option>)}
-                </select>
-                <select
-                  className="w11-select"
-                  value={comboBtn2}
-                  onChange={(e) => setComboBtn2(e.target.value as ControllerButtonName)}
-                >
-                  {ALL_BUTTONS.map((b) => <option key={b} value={b}>{b}</option>)}
-                </select>
-                <select
-                  className="w11-select"
-                  value={comboBtn3}
-                  onChange={(e) => setComboBtn3(e.target.value as ControllerButtonName | 'NONE')}
-                >
-                  <option value="NONE">无</option>
-                  {ALL_BUTTONS.map((b) => <option key={b} value={b}>{b}</option>)}
-                </select>
-                <button
-                  type="button"
-                  className="w11-btn w11-btn-accent"
-                  onClick={() => handleSavePrimaryCombo()}
-                >
-                  {savedNotice ? '已保存' : '保存'}
-                </button>
-              </div>
-
-              <div className="win11-row" style={{ marginTop: 8, paddingBottom: 0 }}>
-                <div className="win11-row-title">按住触发时长 ({comboHoldMs} ms)</div>
-                <input
-                  type="range"
-                  min={0}
-                  max={400}
-                  step={20}
-                  value={comboHoldMs}
-                  onChange={(e) => setComboHoldMs(parseInt(e.target.value, 10))}
-                />
-              </div>
-            </div>
-
-            <div className="win11-section-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>键盘映射</span>
-              <button
-                type="button"
-                className="w11-btn w11-btn-sm"
-                onClick={() => onUpdateConfig({ imeKeys: { ...DEFAULT_IME_KEYS } })}
-              >
-                <RotateCcw size={12} /> 默认
-              </button>
-            </div>
-            <div className="win11-card">
-              <div className="key-grid">
-                {(Object.keys(IME_ACTION_LABELS) as ImeActionId[]).map((actionId) => (
-                  <div key={actionId} className="win11-row">
-                    <div>
-                      <span className="win11-row-title">{IME_ACTION_LABELS[actionId].label}</span>
-                      <span className="win11-row-sub" style={{ marginLeft: 6 }}>
-                        {IME_ACTION_LABELS[actionId].buttonHint}
-                      </span>
-                    </div>
-                    <select
-                      className="w11-select"
-                      style={{ width: 118 }}
-                      value={config.imeKeys[actionId]?.key ?? DEFAULT_IME_KEYS[actionId].key}
-                      onChange={(e) =>
-                        onUpdateConfig({
-                          imeKeys: {
-                            ...config.imeKeys,
-                            [actionId]: { key: e.target.value },
-                          },
-                        })
-                      }
+              <div className="win11-card">
+                <div className="win11-row">
+                  <span className="win11-row-title">初始化与重置</span>
+                  <div className="chip-row">
+                    <button
+                      type="button"
+                      className="w11-btn w11-btn-sm"
+                      onClick={() => onUpdateConfig({ onboardingCompleted: false })}
                     >
-                      {KEY_CHOICES.map((k) => (
-                        <option key={k} value={k}>{k}</option>
-                      ))}
-                    </select>
+                      重新引导
+                    </button>
+                    <button
+                      type="button"
+                      className="w11-btn w11-btn-danger w11-btn-sm"
+                      onClick={onResetConfig}
+                    >
+                      恢复默认
+                    </button>
                   </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {tab === 'appearance' && (
-          <div>
-            <h1 className="win11-page-title">外观</h1>
-
-            <div className="win11-card">
-              <div className="win11-row">
-                <div className="win11-row-title">主题</div>
-                <select
-                  className="w11-select"
-                  style={{ width: 180 }}
-                  value={config.themePreference}
-                  onChange={(e) =>
-                    onUpdateConfig({ themePreference: e.target.value as ThemePreference })
-                  }
-                >
-                  <option value="auto">自动识别手柄</option>
-                  <option value="playstation">PlayStation 5</option>
-                  <option value="xbox">Xbox</option>
-                </select>
-              </div>
-              <div className="win11-row">
-                <div className="win11-row-title">扇区双拼键位角标</div>
-                <Win11Toggle
-                  checked={config.showKeyHints}
-                  onChange={(v) => onUpdateConfig({ showKeyHints: v })}
-                />
-              </div>
-              <div className="win11-row">
-                <div className="win11-row-title">跟随输入光标</div>
-                <Win11Toggle
-                  checked={config.followCaret}
-                  onChange={(v) => onUpdateConfig({ followCaret: v })}
-                />
-              </div>
-              <div className="win11-row">
-                <div className="win11-row-title">震动反馈</div>
-                <Win11Toggle
-                  checked={config.enableRumble}
-                  onChange={(v) => onUpdateConfig({ enableRumble: v })}
-                />
-              </div>
-              <div className="win11-row">
-                <div className="win11-row-title">PlayStation 灯条状态</div>
-                <Win11Toggle
-                  checked={config.enableLightbar}
-                  onChange={(v) => onUpdateConfig({ enableLightbar: v })}
-                />
-              </div>
-              <div className="win11-row">
-                <div className="win11-row-title">
-                  摇杆死区 ({Math.round(config.stickDeadzone * 100)}%)
-                </div>
-                <input
-                  type="range"
-                  min={0.18}
-                  max={0.65}
-                  step={0.02}
-                  value={config.stickDeadzone}
-                  onChange={(e) => onUpdateConfig({ stickDeadzone: parseFloat(e.target.value) })}
-                />
-              </div>
-            </div>
-
-            <div className="win11-section-label">样式预览</div>
-            <div className="preview-box">
-              <div className="chip-row">
-                <button
-                  type="button"
-                  className={`w11-btn w11-btn-sm ${previewTheme === 'playstation' ? 'w11-btn-accent' : ''}`}
-                  onClick={() => setPreviewTheme('playstation')}
-                >
-                  PS5
-                </button>
-                <button
-                  type="button"
-                  className={`w11-btn w11-btn-sm ${previewTheme === 'xbox' ? 'w11-btn-accent' : ''}`}
-                  onClick={() => setPreviewTheme('xbox')}
-                >
-                  Xbox
-                </button>
-                <button
-                  type="button"
-                  className={`w11-btn w11-btn-sm ${previewTrigger === null ? 'w11-btn-accent' : ''}`}
-                  onClick={() => setPreviewTrigger(null)}
-                >
-                  待机态
-                </button>
-                <button
-                  type="button"
-                  className={`w11-btn w11-btn-sm ${previewTrigger === 'RB' ? 'w11-btn-accent' : ''}`}
-                  onClick={() => setPreviewTrigger('RB')}
-                >
-                  轮盘展开
-                </button>
-              </div>
-              {previewOverlayState && <RadialWheel state={previewOverlayState} compactPreview />}
-            </div>
-
-            <div className="win11-card" style={{ marginTop: 10 }}>
-              <div className="win11-row">
-                <div className="win11-row-title">初始化与重置</div>
-                <div className="chip-row">
-                  <button
-                    type="button"
-                    className="w11-btn w11-btn-sm"
-                    onClick={() => onUpdateConfig({ onboardingCompleted: false })}
-                  >
-                    重新引导
-                  </button>
-                  <button
-                    type="button"
-                    className="w11-btn w11-btn-danger w11-btn-sm"
-                    onClick={onResetConfig}
-                  >
-                    恢复默认
-                  </button>
                 </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </main>
     </div>
   );
