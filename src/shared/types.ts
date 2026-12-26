@@ -4,6 +4,35 @@ export type ThemePreference = 'auto' | 'xbox' | 'playstation';
 
 export type ActiveTheme = 'xbox' | 'playstation';
 
+export type InterceptionMode = 'auto' | 'driver' | 'focus_shield' | 'direct_only';
+
+export type ActiveInterceptionLayer =
+  | 'none'
+  | 'driver_passthrough'
+  | 'focus_shield'
+  | 'vk_hook_only';
+
+export interface DriverCapabilities {
+  hidHideInstalled: boolean;
+  vigemInstalled: boolean;
+  hidHideAccessible: boolean;
+  vigemConnected: boolean;
+  selfWhitelisted: boolean;
+  physicalCloaked: boolean;
+  virtualPluggedIn: boolean;
+  virtualXInputSlot: number | null;
+  lastError: string | null;
+}
+
+export interface InterceptionStatus {
+  configuredMode: InterceptionMode;
+  effectiveLayer: ActiveInterceptionLayer;
+  vkHookActive: boolean;
+  focusShieldActive: boolean;
+  passthroughMuted: boolean;
+  drivers: DriverCapabilities;
+}
+
 export type WheelTrigger = 'LB' | 'LT' | 'RB' | 'RT';
 
 export type SubMode = 'pinyin' | 'symbol';
@@ -114,6 +143,8 @@ export interface AppConfig {
   stickDeadzone: number;
   triggerThreshold: number;
   followCaret: boolean;
+  interceptionMode: InterceptionMode;
+  focusShieldAutoEnter: boolean;
 }
 
 export interface ControllerSnapshot {
@@ -158,6 +189,9 @@ export interface OverlayViewState {
   activeTheme: ActiveTheme;
   schemeName: string;
   showKeyHints: boolean;
+  focusShieldActive?: boolean;
+  effectiveInterceptionLayer?: ActiveInterceptionLayer;
+  interceptionStatus?: InterceptionStatus;
 }
 
 export interface CaretAnchor {

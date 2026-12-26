@@ -6,10 +6,15 @@ import {
   Menu,
   nativeImage,
   screen,
+  shell,
   Tray,
 } from 'electron';
 import { ConfigStore } from './configStore';
 import { ControllerService } from './controllerService';
+import {
+  GamepadInterceptor,
+  resolveEffectiveInterceptionLayer,
+} from './gamepadInterceptor';
 import { buildFallbackAnchor, Win32InputBridge } from './win32Input';
 import { ControllerInputStateMachine, MachineEffect } from '../shared/inputStateMachine';
 import { validateCustomSchemeJson } from '../shared/shuangpinSchemes';
@@ -18,12 +23,19 @@ import {
   ControllerButtonName,
   ControllerKind,
   ControllerSnapshot,
+  InterceptionStatus,
   OverlayViewState,
   WheelTrigger,
 } from '../shared/types';
 
 const OVERLAY_WIDTH = 412;
 const OVERLAY_HEIGHT = 356;
+const OVERLAY_HEIGHT_FOCUS_SHIELD = 416;
+
+const DRIVER_DOWNLOAD_URLS: Record<'hidhide' | 'vigem', string> = {
+  hidhide: 'https://github.com/nefarius/HidHide/releases/latest',
+  vigem: 'https://github.com/nefarius/ViGEmBus/releases/latest',
+};
 
 let overlayWindow: BrowserWindow | null = null;
 let dashboardWindow: BrowserWindow | null = null;
@@ -33,9 +45,14 @@ let isQuitting = false;
 let configStore: ConfigStore;
 let win32Input: Win32InputBridge;
 let controllerService: ControllerService;
+let gamepadInterceptor: GamepadInterceptor;
 let stateMachine: ControllerInputStateMachine;
 let pollTimer: NodeJS.Timeout | null = null;
 let lastBroadcastHash = '';
+
+let focusShieldActive = false;
+let focusShieldTargetHwnd: bigint = 0n;
+let lastDriverSetupAttemptAt = 0;
 
 let simState: {
   active: boolean;
@@ -139,7 +156,67 @@ function createDashboardWindow(): BrowserWindow {
   return win;
 }
 
-function positionOverlayNearCaretOrFallback(): void {
+function getInterceptionStatus(): InterceptionStatus {
+  const config = configStore.get();
+  const driverReady = gamepadInterceptor.isDriverInterceptionReady();
+  const effectiveLayer = resolveEffectiveInterceptionLayer(config.interceptionMode, driverReady);
+  return {
+    configuredMode: config.interceptionMode,
+    effectiveLayer,
+    vkHookActive: win32Input.isGamepadVkBlockActive(),
+    focusShieldActive,
+    passthroughMuted: gamepadInterceptor.isMuted(),
+    drivers: gamepadInterceptor.getCapabilities(),
+  };
+}
+
+function syncDriverPassthrough(physicalSnap: ControllerSnapshot, forceAttempt = false): void {
+  const config = configStore.get();
+  const wantsDriver = config.interceptionMode === 'auto' || config.interceptionMode === 'driver';
+  const caps = gamepadInterceptor.getCapabilities();
+
+  if (!wantsDriver) {
+    if (caps.virtualPluggedIn || caps.physicalCloaked) {
+      gamepadInterceptor.teardownDriverPassthrough();
+      controllerService.setIgnoredXInputSlots([]);
+    }
+    return;
+  }
+
+  if (!physicalSnap.connected) {
+    if (caps.virtualPluggedIn || caps.physicalCloaked) {
+      gamepadInterceptor.teardownDriverPassthrough();
+      controllerService.setIgnoredXInputSlots([]);
+    }
+    return;
+  }
+
+  if (!gamepadInterceptor.isDriverInterceptionReady()) {
+    const now = Date.now();
+    if (
+      (caps.hidHideAccessible && caps.vigemInstalled) &&
+      (forceAttempt || now - lastDriverSetupAttemptAt > 5000)
+    ) {
+      lastDriverSetupAttemptAt = now;
+      const physicalIds = controllerService.getPhysicalDeviceInstanceIds();
+      if (physicalIds.length > 0 && gamepadInterceptor.ensureDriverPassthrough(physicalIds)) {
+        const virtualSlot = gamepadInterceptor.getVirtualXInputSlot();
+        controllerService.setIgnoredXInputSlots(virtualSlot !== null ? [virtualSlot] : []);
+        gamepadInterceptor.setMuted(stateMachine.isActive());
+        broadcastState(true);
+      }
+    }
+    return;
+  }
+
+  const virtualSlot = gamepadInterceptor.getVirtualXInputSlot();
+  if (virtualSlot !== null) {
+    controllerService.setIgnoredXInputSlots([virtualSlot]);
+  }
+  gamepadInterceptor.forwardSnapshotIfActive(physicalSnap);
+}
+
+function positionOverlayNearCaretOrFallback(overlayHeight = OVERLAY_HEIGHT): void {
   if (!overlayWindow) return;
   const config = configStore.get();
   const cursorPoint = screen.getCursorScreenPoint();
@@ -156,13 +233,13 @@ function positionOverlayNearCaretOrFallback(): void {
     const wa = targetDisplay.workArea;
     targetX = Math.round(caretDip.x - OVERLAY_WIDTH / 2);
     targetY = Math.round(caretDip.y + 18);
-    if (targetY + OVERLAY_HEIGHT > wa.y + wa.height - 8) {
-      targetY = Math.round(caretDip.y - OVERLAY_HEIGHT - 28);
+    if (targetY + overlayHeight > wa.y + wa.height - 8) {
+      targetY = Math.round(caretDip.y - overlayHeight - 28);
     }
     targetX = Math.max(wa.x + 8, Math.min(wa.x + wa.width - OVERLAY_WIDTH - 8, targetX));
-    targetY = Math.max(wa.y + 8, Math.min(wa.y + wa.height - OVERLAY_HEIGHT - 8, targetY));
+    targetY = Math.max(wa.y + 8, Math.min(wa.y + wa.height - overlayHeight - 8, targetY));
   } else {
-    const fallback = buildFallbackAnchor(workArea, OVERLAY_WIDTH, OVERLAY_HEIGHT);
+    const fallback = buildFallbackAnchor(workArea, OVERLAY_WIDTH, overlayHeight);
     targetX = fallback.x;
     targetY = fallback.y;
   }
@@ -172,7 +249,7 @@ function positionOverlayNearCaretOrFallback(): void {
       x: targetX,
       y: targetY,
       width: OVERLAY_WIDTH,
-      height: OVERLAY_HEIGHT,
+      height: overlayHeight,
     },
     false,
   );
@@ -203,16 +280,58 @@ function executeEffects(effects: MachineEffect[]): void {
         break;
       case 'mode_toggled':
         if (eff.active) {
-          positionOverlayNearCaretOrFallback();
+          win32Input.setGamepadVkBlockEnabled(true);
+          gamepadInterceptor.setMuted(true);
+
+          const status = getInterceptionStatus();
+          const useFocusShield = status.effectiveLayer === 'focus_shield';
+
           if (overlayWindow && !overlayWindow.isDestroyed()) {
-            win32Input.makeWindowNonActivating(overlayWindow.getNativeWindowHandle());
-            overlayWindow.showInactive();
-            overlayWindow.setAlwaysOnTop(true, 'screen-saver');
-            overlayWindow.moveTop();
+            if (useFocusShield) {
+              const fg = win32Input.getForegroundWindow();
+              const overlayHwnd = win32Input.readNativeHwnd(overlayWindow.getNativeWindowHandle());
+              if (fg !== 0n && fg !== overlayHwnd) {
+                focusShieldTargetHwnd = fg;
+              }
+              focusShieldActive = true;
+              positionOverlayNearCaretOrFallback(OVERLAY_HEIGHT_FOCUS_SHIELD);
+              overlayWindow.setFocusable(true);
+              overlayWindow.setIgnoreMouseEvents(false);
+              win32Input.makeWindowFocusable(overlayWindow.getNativeWindowHandle());
+              overlayWindow.show();
+              overlayWindow.focus();
+              overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+              overlayWindow.moveTop();
+              overlayWindow.webContents.send('focus-shield:focus');
+            } else {
+              focusShieldActive = false;
+              focusShieldTargetHwnd = 0n;
+              positionOverlayNearCaretOrFallback(OVERLAY_HEIGHT);
+              overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+              overlayWindow.setFocusable(false);
+              win32Input.makeWindowNonActivating(overlayWindow.getNativeWindowHandle());
+              overlayWindow.showInactive();
+              overlayWindow.setAlwaysOnTop(true, 'screen-saver');
+              overlayWindow.moveTop();
+            }
           }
         } else {
+          win32Input.setGamepadVkBlockEnabled(false);
+          gamepadInterceptor.setMuted(false);
+
+          const targetToRestore = focusShieldActive ? focusShieldTargetHwnd : 0n;
+          focusShieldActive = false;
+          focusShieldTargetHwnd = 0n;
+
+          if (targetToRestore !== 0n && win32Input.isWindowValid(targetToRestore)) {
+            win32Input.focusWindow(targetToRestore);
+          }
+
           if (overlayWindow && !overlayWindow.isDestroyed()) {
             overlayWindow.hide();
+            overlayWindow.setIgnoreMouseEvents(true, { forward: true });
+            overlayWindow.setFocusable(false);
+            win32Input.makeWindowNonActivating(overlayWindow.getNativeWindowHandle());
           }
         }
         rebuildTrayMenu();
@@ -222,8 +341,19 @@ function executeEffects(effects: MachineEffect[]): void {
   }
 }
 
+function buildViewStateWithInterception(): OverlayViewState {
+  const base = stateMachine.getViewState();
+  const interceptionStatus = getInterceptionStatus();
+  return {
+    ...base,
+    focusShieldActive,
+    effectiveInterceptionLayer: interceptionStatus.effectiveLayer,
+    interceptionStatus,
+  };
+}
+
 function broadcastState(force = false): void {
-  const state: OverlayViewState = stateMachine.getViewState();
+  const state: OverlayViewState = buildViewStateWithInterception();
   const dashboardVisible = Boolean(
     dashboardWindow && !dashboardWindow.isDestroyed() && dashboardWindow.isVisible(),
   );
@@ -242,6 +372,10 @@ function broadcastState(force = false): void {
     sc: state.schemeName,
     kh: state.showKeyHints,
     le: state.lastEmitted,
+    fs: state.focusShieldActive,
+    el: state.effectiveInterceptionLayer,
+    vk: state.interceptionStatus?.vkHookActive,
+    vp: state.interceptionStatus?.drivers.virtualPluggedIn,
     pb: dashboardVisible ? state.pressedButtons : undefined,
     lt: dashboardVisible ? Math.round(state.leftTrigger * 20) : undefined,
     rt: dashboardVisible ? Math.round(state.rightTrigger * 20) : undefined,
@@ -324,8 +458,11 @@ function startPollingLoop(): void {
     if (effects.length > 0) {
       executeEffects(effects);
     }
+    if (!simState.active) {
+      syncDriverPassthrough(physicalSnap);
+    }
     broadcastState(false);
-  }, 10);
+  }, 8);
 }
 
 function rebuildTrayMenu(): void {
@@ -375,6 +512,35 @@ function rebuildTrayMenu(): void {
         },
       ],
     },
+    {
+      label: '手柄输入拦截模式',
+      submenu: [
+        {
+          label: '自动最佳（推荐）',
+          type: 'radio',
+          checked: config.interceptionMode === 'auto',
+          click: () => updateAppConfig({ interceptionMode: 'auto' }),
+        },
+        {
+          label: '焦点拦截暂存（零驱动）',
+          type: 'radio',
+          checked: config.interceptionMode === 'focus_shield',
+          click: () => updateAppConfig({ interceptionMode: 'focus_shield' }),
+        },
+        {
+          label: '驱动级完全拦截（HidHide + ViGEmBus）',
+          type: 'radio',
+          checked: config.interceptionMode === 'driver',
+          click: () => updateAppConfig({ interceptionMode: 'driver' }),
+        },
+        {
+          label: '仅轻量拦截（不抢焦点）',
+          type: 'radio',
+          checked: config.interceptionMode === 'direct_only',
+          click: () => updateAppConfig({ interceptionMode: 'direct_only' }),
+        },
+      ],
+    },
     { type: 'separator' },
     {
       label: '退出 LTC 控制器输入法',
@@ -391,6 +557,10 @@ function updateAppConfig(patch: Partial<AppConfig>): AppConfig {
   const updated = configStore.update(patch);
   stateMachine.updateConfig(updated);
   controllerService.setTriggerThreshold(updated.triggerThreshold);
+  if (patch.interceptionMode !== undefined) {
+    const physicalSnap = controllerService.poll();
+    syncDriverPassthrough(physicalSnap, true);
+  }
   rebuildTrayMenu();
   broadcastState(true);
   return updated;
@@ -434,7 +604,56 @@ function registerIpcHandlers(): void {
     return updateAppConfig({ customSchemes: nextSchemes, schemeId: nextSchemeId });
   });
 
-  ipcMain.handle('state:get', () => stateMachine.getViewState());
+  ipcMain.handle('state:get', () => buildViewStateWithInterception());
+
+  ipcMain.handle('interception:getStatus', () => getInterceptionStatus());
+
+  ipcMain.handle('interception:reprobe', () => {
+    gamepadInterceptor.probeDrivers();
+    const physicalSnap = controllerService.poll();
+    syncDriverPassthrough(physicalSnap, true);
+    broadcastState(true);
+    return getInterceptionStatus();
+  });
+
+  ipcMain.handle('interception:openDownload', async (_e, driver: 'hidhide' | 'vigem') => {
+    const url = DRIVER_DOWNLOAD_URLS[driver];
+    if (url) {
+      await shell.openExternal(url);
+    }
+  });
+
+  ipcMain.handle('focusShield:commit', async (_e, text: string) => {
+    const targetHwnd = focusShieldTargetHwnd;
+    const config = configStore.get();
+    const effects = stateMachine.setActive(false);
+    executeEffects(effects);
+    broadcastState(true);
+
+    if (targetHwnd !== 0n && win32Input.isWindowValid(targetHwnd)) {
+      const deadline = Date.now() + 180;
+      while (Date.now() < deadline && win32Input.getForegroundWindow() !== targetHwnd) {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      if (text.length > 0) {
+        win32Input.emitUnicodeText(text);
+        if (config.focusShieldAutoEnter) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          win32Input.emitKeySpec({ key: 'Enter' });
+        }
+      } else {
+        win32Input.emitKeySpec({ key: 'Enter' });
+      }
+    }
+  });
+
+  ipcMain.handle('focusShield:cancel', () => {
+    const effects = stateMachine.setActive(false);
+    executeEffects(effects);
+    broadcastState(true);
+  });
 
   ipcMain.handle('input:setActive', (_e, active: boolean) => {
     const effects = stateMachine.setActive(active);
@@ -510,6 +729,7 @@ if (!gotLock) {
     configStore = new ConfigStore();
     win32Input = new Win32InputBridge();
     controllerService = new ControllerService();
+    gamepadInterceptor = new GamepadInterceptor();
     controllerService.setTriggerThreshold(configStore.get().triggerThreshold);
     stateMachine = new ControllerInputStateMachine(configStore.get());
 
@@ -535,6 +755,8 @@ if (!gotLock) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    win32Input?.dispose();
+    gamepadInterceptor?.dispose();
     controllerService?.dispose();
   });
 }

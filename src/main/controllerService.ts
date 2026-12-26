@@ -96,6 +96,13 @@ interface WinHidApi {
     requiredSizeOut: Buffer,
     devInfoDataOut: Buffer | null,
   ) => number;
+  SetupDiGetDeviceInstanceIdW: (
+    devInfoSet: bigint,
+    devInfoData: Buffer,
+    deviceInstanceIdOut: Buffer,
+    deviceInstanceIdSize: number,
+    requiredSizeOut: Buffer | null,
+  ) => number;
   SetupDiDestroyDeviceInfoList: (devInfoSet: bigint) => number;
   CreateFileW: (
     fileName: Buffer,
@@ -148,6 +155,7 @@ interface SonyDeviceSession {
   readPending: boolean;
   kind: 'dualsense' | 'dualshock4';
   name: string;
+  deviceInstanceId: string | null;
   isBluetooth: boolean;
   lastSnapshot: ControllerSnapshot;
 }
@@ -157,6 +165,7 @@ export class ControllerService {
   private winHid: WinHidApi | null = null;
   private sonySession: SonyDeviceSession | null = null;
   private activeXInputSlot: number | null = null;
+  private ignoredXInputSlots: Set<number> = new Set();
   private lastRescanAt = 0;
   private triggerThreshold = 0.45;
   private rumbleStopTimer: NodeJS.Timeout | null = null;
@@ -172,6 +181,23 @@ export class ControllerService {
 
   public setTriggerThreshold(threshold: number): void {
     this.triggerThreshold = Math.max(0.1, Math.min(0.95, threshold));
+  }
+
+  public setIgnoredXInputSlots(slots: number[]): void {
+    this.ignoredXInputSlots = new Set(slots.filter((s) => s >= 0 && s <= 3));
+    if (this.activeXInputSlot !== null && this.ignoredXInputSlots.has(this.activeXInputSlot)) {
+      this.activeXInputSlot = null;
+    }
+  }
+
+  public getPhysicalDeviceInstanceIds(): string[] {
+    if (this.sonySession?.deviceInstanceId) {
+      return [this.sonySession.deviceInstanceId];
+    }
+    if (this.activeXInputSlot !== null) {
+      return this.enumeratePhysicalXInputHidInstances();
+    }
+    return [];
   }
 
   private initXInput(): void {
@@ -209,6 +235,9 @@ export class ControllerService {
         ),
         SetupDiGetDeviceInterfaceDetailW: setupapi.func(
           'int32 SetupDiGetDeviceInterfaceDetailW(uintptr DeviceInfoSet, uint8 *DeviceInterfaceData, uint8 *DeviceInterfaceDetailData, uint32 DeviceInterfaceDetailDataSize, uint8 *RequiredSize, uint8 *DeviceInfoData)',
+        ),
+        SetupDiGetDeviceInstanceIdW: setupapi.func(
+          'int32 SetupDiGetDeviceInstanceIdW(uintptr DeviceInfoSet, uint8 *DeviceInfoData, uint8 *DeviceInstanceId, uint32 DeviceInstanceIdSize, uint8 *RequiredSize)',
         ),
         SetupDiDestroyDeviceInfoList: setupapi.func('int32 SetupDiDestroyDeviceInfoList(uintptr DeviceInfoSet)'),
         CreateFileW: kernel32.func(
@@ -286,6 +315,7 @@ export class ControllerService {
         : [0, 1, 2, 3];
 
     for (const slot of slotsToCheck) {
+      if (this.ignoredXInputSlots.has(slot)) continue;
       const res = this.xinput.XInputGetState(slot, stateBuf);
       if (res === 0) {
         this.activeXInputSlot = slot;
@@ -361,15 +391,24 @@ export class ControllerService {
 
         const detailBuf = Buffer.alloc(reqSize);
         detailBuf.writeUInt32LE(8, 0);
+        const devInfoData = Buffer.alloc(32);
+        devInfoData.writeUInt32LE(32, 0);
         const gotDetail = api.SetupDiGetDeviceInterfaceDetailW(
           devInfo,
           ifData,
           detailBuf,
           reqSize,
           reqSizeBuf,
-          null,
+          devInfoData,
         );
         if (!gotDetail) continue;
+
+        let deviceInstanceId: string | null = null;
+        const idBuf = Buffer.alloc(512);
+        if (api.SetupDiGetDeviceInstanceIdW(devInfo, devInfoData, idBuf, 256, null)) {
+          const parsed = idBuf.toString('utf16le').split('\0')[0]?.trim();
+          if (parsed) deviceInstanceId = parsed;
+        }
 
         const pathBuf = detailBuf.subarray(4);
         const handle = BigInt(
@@ -437,6 +476,7 @@ export class ControllerService {
               readPending: false,
               kind,
               name,
+              deviceInstanceId,
               isBluetooth: inputReportLen >= 78,
               lastSnapshot: {
                 connected: true,
@@ -460,6 +500,55 @@ export class ControllerService {
     } finally {
       api.SetupDiDestroyDeviceInfoList(devInfo);
     }
+  }
+
+  private enumeratePhysicalXInputHidInstances(): string[] {
+    if (!this.winHid) return [];
+    const api = this.winHid;
+    const hidGuid = Buffer.alloc(16);
+    api.HidD_GetHidGuid(hidGuid);
+    const devInfo = BigInt(
+      api.SetupDiGetClassDevsW(hidGuid, null, 0n, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE),
+    );
+    if (devInfo === INVALID_HANDLE_VALUE || devInfo === 0n) return [];
+
+    const results: string[] = [];
+    try {
+      const ifData = Buffer.alloc(32);
+      const reqSizeBuf = Buffer.alloc(4);
+      for (let idx = 0; idx < 128; idx++) {
+        ifData.fill(0);
+        ifData.writeUInt32LE(32, 0);
+        if (!api.SetupDiEnumDeviceInterfaces(devInfo, null, hidGuid, idx, ifData)) break;
+
+        reqSizeBuf.fill(0);
+        api.SetupDiGetDeviceInterfaceDetailW(devInfo, ifData, null, 0, reqSizeBuf, null);
+        const reqSize = reqSizeBuf.readUInt32LE(0);
+        if (reqSize <= 8 || reqSize > 4096) continue;
+
+        const detailBuf = Buffer.alloc(reqSize);
+        detailBuf.writeUInt32LE(8, 0);
+        const devInfoData = Buffer.alloc(32);
+        devInfoData.writeUInt32LE(32, 0);
+        if (!api.SetupDiGetDeviceInterfaceDetailW(devInfo, ifData, detailBuf, reqSize, reqSizeBuf, devInfoData)) {
+          continue;
+        }
+
+        const idBuf = Buffer.alloc(512);
+        if (!api.SetupDiGetDeviceInstanceIdW(devInfo, devInfoData, idBuf, 256, null)) {
+          continue;
+        }
+        const instanceId = idBuf.toString('utf16le').split('\0')[0]?.trim() ?? '';
+        const upper = instanceId.toUpperCase();
+        // Identify physical XInput gamepads (IG_XX interface) while excluding ViGEmBus virtual devices.
+        if (upper.includes('IG_') && !upper.includes('VIGEM')) {
+          results.push(instanceId);
+        }
+      }
+    } finally {
+      api.SetupDiDestroyDeviceInfoList(devInfo);
+    }
+    return results;
   }
 
   private pollSonySession(now: number): ControllerSnapshot | null {

@@ -10,15 +10,64 @@ const GWL_EXSTYLE = -20;
 const WS_EX_TOOLWINDOW = 0x00000080;
 const WS_EX_NOACTIVATE = 0x08000000;
 
+const WH_KEYBOARD_LL = 13;
+const HC_ACTION = 0;
+
+const SWP_NOSIZE = 0x0001;
+const SWP_NOMOVE = 0x0002;
+const SWP_NOZORDER = 0x0004;
+const SWP_NOACTIVATE = 0x0010;
+const SWP_FRAMECHANGED = 0x0020;
+
+const ASFW_ANY = 0xffffffff;
+
+export const VK_GAMEPAD_MIN = 0xc3; // VK_GAMEPAD_A
+export const VK_GAMEPAD_MAX = 0xda; // VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT
+
+export function isGamepadVirtualKey(vkCode: number): boolean {
+  return vkCode >= VK_GAMEPAD_MIN && vkCode <= VK_GAMEPAD_MAX;
+}
+
 interface Win32User32 {
   SendInput: (cInputs: number, pInputs: Buffer, cbSize: number) => number;
   MapVirtualKeyW: (uCode: number, uMapType: number) => number;
   GetForegroundWindow: () => number | bigint;
+  SetForegroundWindow: (hwnd: number | bigint) => number;
+  AllowSetForegroundWindow: (dwProcessId: number) => number;
+  BringWindowToTop: (hwnd: number | bigint) => number;
+  AttachThreadInput: (idAttach: number, idAttachTo: number, fAttach: number) => number;
+  IsWindow: (hwnd: number | bigint) => number;
   GetWindowThreadProcessId: (hwnd: number | bigint, pidOut: Buffer | null) => number;
   GetGUIThreadInfo: (idThread: number, lpgui: Buffer) => number;
   ClientToScreen: (hwnd: number | bigint, lpPoint: Buffer) => number;
   GetWindowLongPtrW: (hwnd: number | bigint, nIndex: number) => number | bigint;
   SetWindowLongPtrW: (hwnd: number | bigint, nIndex: number, dwNewLong: number | bigint) => number | bigint;
+  SetWindowPos: (
+    hwnd: number | bigint,
+    hwndInsertAfter: number | bigint,
+    x: number,
+    y: number,
+    cx: number,
+    cy: number,
+    uFlags: number,
+  ) => number;
+  SetWindowsHookExW: (
+    idHook: number,
+    lpfn: unknown,
+    hmod: number | bigint,
+    dwThreadId: number,
+  ) => number | bigint;
+  UnhookWindowsHookEx: (hhk: number | bigint) => number;
+  CallNextHookEx: (
+    hhk: number | bigint,
+    nCode: number,
+    wParam: number | bigint,
+    lParam: unknown,
+  ) => number | bigint;
+}
+
+interface Win32Kernel32 {
+  GetCurrentThreadId: () => number;
 }
 
 const VK_MAP: Record<string, { vk: number; extended?: boolean; shift?: boolean }> = {
@@ -63,16 +112,29 @@ for (let d = 48; d <= 57; d++) {
 
 export class Win32InputBridge {
   private user32: Win32User32 | null = null;
+  private kernel32: Win32Kernel32 | null = null;
   private isX64 = process.arch === 'x64' || process.arch === 'arm64';
+  private kbdHookProto: koffi.IKoffiCType | null = null;
+  private kbdHookCallback: koffi.IKoffiRegisteredCallback | null = null;
+  private kbdHookHandle: bigint = 0n;
 
   constructor() {
     if (process.platform === 'win32') {
       try {
         const lib = koffi.load('user32.dll');
+        const k32 = koffi.load('kernel32.dll');
+        this.kbdHookProto = koffi.proto(
+          'intptr __stdcall LowLevelKeyboardProc(int32 nCode, uintptr wParam, void *lParam)',
+        );
         this.user32 = {
           SendInput: lib.func('uint32 SendInput(uint32 cInputs, uint8 *pInputs, int32 cbSize)'),
           MapVirtualKeyW: lib.func('uint32 MapVirtualKeyW(uint32 uCode, uint32 uMapType)'),
           GetForegroundWindow: lib.func('uintptr GetForegroundWindow()'),
+          SetForegroundWindow: lib.func('int32 SetForegroundWindow(uintptr hWnd)'),
+          AllowSetForegroundWindow: lib.func('int32 AllowSetForegroundWindow(uint32 dwProcessId)'),
+          BringWindowToTop: lib.func('int32 BringWindowToTop(uintptr hWnd)'),
+          AttachThreadInput: lib.func('int32 AttachThreadInput(uint32 idAttach, uint32 idAttachTo, int32 fAttach)'),
+          IsWindow: lib.func('int32 IsWindow(uintptr hWnd)'),
           GetWindowThreadProcessId: lib.func(
             'uint32 GetWindowThreadProcessId(uintptr hWnd, uint8 *lpdwProcessId)',
           ),
@@ -82,6 +144,19 @@ export class Win32InputBridge {
           SetWindowLongPtrW: lib.func(
             'intptr SetWindowLongPtrW(uintptr hWnd, int32 nIndex, intptr dwNewLong)',
           ),
+          SetWindowPos: lib.func(
+            'int32 SetWindowPos(uintptr hWnd, uintptr hWndInsertAfter, int32 X, int32 Y, int32 cx, int32 cy, uint32 uFlags)',
+          ),
+          SetWindowsHookExW: lib.func(
+            'uintptr SetWindowsHookExW(int32 idHook, LowLevelKeyboardProc *lpfn, uintptr hmod, uint32 dwThreadId)',
+          ),
+          UnhookWindowsHookEx: lib.func('int32 UnhookWindowsHookEx(uintptr hhk)'),
+          CallNextHookEx: lib.func(
+            'intptr CallNextHookEx(uintptr hhk, int32 nCode, uintptr wParam, void *lParam)',
+          ),
+        };
+        this.kernel32 = {
+          GetCurrentThreadId: k32.func('uint32 GetCurrentThreadId()'),
         };
       } catch (err) {
         console.error('[Win32InputBridge] Failed to load user32.dll:', err);
@@ -196,18 +271,169 @@ export class Win32InputBridge {
     this.sendKeyEvents(events);
   }
 
+  public readNativeHwnd(nativeHandleBuf: Buffer | null | undefined): bigint {
+    if (!nativeHandleBuf || nativeHandleBuf.length < 4) return 0n;
+    return nativeHandleBuf.length >= 8
+      ? nativeHandleBuf.readBigUInt64LE(0)
+      : BigInt(nativeHandleBuf.readUInt32LE(0));
+  }
+
+  public getForegroundWindow(): bigint {
+    if (!this.user32) return 0n;
+    try {
+      const hwnd = this.user32.GetForegroundWindow();
+      return hwnd ? BigInt(hwnd) : 0n;
+    } catch {
+      return 0n;
+    }
+  }
+
+  public isWindowValid(hwnd: bigint): boolean {
+    if (!this.user32 || hwnd === 0n) return false;
+    try {
+      return this.user32.IsWindow(hwnd) !== 0;
+    } catch {
+      return false;
+    }
+  }
+
+  public focusWindow(targetHwnd: bigint): boolean {
+    if (!this.user32 || targetHwnd === 0n) return false;
+    try {
+      if (!this.user32.IsWindow(targetHwnd)) return false;
+      this.user32.AllowSetForegroundWindow(ASFW_ANY);
+      if (this.user32.SetForegroundWindow(targetHwnd) !== 0) {
+        return true;
+      }
+
+      const currentFg = this.getForegroundWindow();
+      const fgTid = currentFg !== 0n ? this.user32.GetWindowThreadProcessId(currentFg, null) : 0;
+      const targetTid = this.user32.GetWindowThreadProcessId(targetHwnd, null);
+      const myTid = this.kernel32?.GetCurrentThreadId() ?? 0;
+
+      const attachedFg = fgTid !== 0 && fgTid !== myTid && this.user32.AttachThreadInput(myTid, fgTid, 1) !== 0;
+      const attachedTarget =
+        targetTid !== 0 &&
+        targetTid !== myTid &&
+        targetTid !== fgTid &&
+        this.user32.AttachThreadInput(myTid, targetTid, 1) !== 0;
+
+      try {
+        this.user32.BringWindowToTop(targetHwnd);
+        return this.user32.SetForegroundWindow(targetHwnd) !== 0;
+      } finally {
+        if (attachedTarget) this.user32.AttachThreadInput(myTid, targetTid, 0);
+        if (attachedFg) this.user32.AttachThreadInput(myTid, fgTid, 0);
+      }
+    } catch (err) {
+      console.warn('[Win32InputBridge] focusWindow warning:', err);
+      return false;
+    }
+  }
+
   public makeWindowNonActivating(nativeHandleBuf: Buffer): void {
     if (!this.user32 || !nativeHandleBuf || nativeHandleBuf.length < 4) return;
     try {
-      const hwnd =
-        nativeHandleBuf.length >= 8
-          ? nativeHandleBuf.readBigUInt64LE(0)
-          : nativeHandleBuf.readUInt32LE(0);
+      const hwnd = this.readNativeHwnd(nativeHandleBuf);
       const currentStyle = BigInt(this.user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
       const nextStyle = currentStyle | BigInt(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
       this.user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, nextStyle);
+      this.user32.SetWindowPos(
+        hwnd,
+        0n,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+      );
     } catch (err) {
       console.warn('[Win32InputBridge] makeWindowNonActivating warning:', err);
+    }
+  }
+
+  public makeWindowFocusable(nativeHandleBuf: Buffer): void {
+    if (!this.user32 || !nativeHandleBuf || nativeHandleBuf.length < 4) return;
+    try {
+      const hwnd = this.readNativeHwnd(nativeHandleBuf);
+      const currentStyle = BigInt(this.user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+      const nextStyle = (currentStyle & ~BigInt(WS_EX_NOACTIVATE)) | BigInt(WS_EX_TOOLWINDOW);
+      this.user32.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, nextStyle);
+      this.user32.SetWindowPos(
+        hwnd,
+        0n,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+      );
+    } catch (err) {
+      console.warn('[Win32InputBridge] makeWindowFocusable warning:', err);
+    }
+  }
+
+  public isGamepadVkBlockActive(): boolean {
+    return this.kbdHookHandle !== 0n;
+  }
+
+  public setGamepadVkBlockEnabled(enabled: boolean): boolean {
+    if (!this.user32 || !this.kbdHookProto) return false;
+
+    if (!enabled) {
+      if (this.kbdHookHandle !== 0n) {
+        try {
+          this.user32.UnhookWindowsHookEx(this.kbdHookHandle);
+        } catch {
+        }
+        this.kbdHookHandle = 0n;
+      }
+      return false;
+    }
+
+    if (this.kbdHookHandle !== 0n) {
+      return true;
+    }
+
+    try {
+      if (!this.kbdHookCallback) {
+        const user32 = this.user32;
+        this.kbdHookCallback = koffi.register(
+          (nCode: number, wParam: number | bigint, lParam: unknown) => {
+            if (nCode === HC_ACTION && lParam) {
+              try {
+                const vkCode = koffi.decode(lParam, 'uint32') as number;
+                if (isGamepadVirtualKey(vkCode)) {
+                  return 1;
+                }
+              } catch {
+              }
+            }
+            return user32.CallNextHookEx(0n, nCode, wParam, lParam);
+          },
+          koffi.pointer(this.kbdHookProto),
+        );
+      }
+      const handle = BigInt(
+        this.user32.SetWindowsHookExW(WH_KEYBOARD_LL, this.kbdHookCallback, 0n, 0),
+      );
+      this.kbdHookHandle = handle;
+      return this.kbdHookHandle !== 0n;
+    } catch (err) {
+      console.warn('[Win32InputBridge] Failed to install WH_KEYBOARD_LL hook:', err);
+      this.kbdHookHandle = 0n;
+      return false;
+    }
+  }
+
+  public dispose(): void {
+    this.setGamepadVkBlockEnabled(false);
+    if (this.kbdHookCallback) {
+      try {
+        koffi.unregister(this.kbdHookCallback);
+      } catch {
+      }
+      this.kbdHookCallback = null;
     }
   }
 

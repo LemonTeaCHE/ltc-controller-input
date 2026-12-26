@@ -16,6 +16,19 @@ import {
   ControllerInputStateMachine,
   pickSectorSlot,
 } from '../src/shared/inputStateMachine';
+import {
+  ctlCode,
+  decodeMultiSz,
+  encodeMultiSz,
+  encodeXusbSubmitReport,
+  IOCTL_HIDHIDE_GET_ACTIVE,
+  IOCTL_HIDHIDE_GET_WHITELIST,
+  IOCTL_VIGEM_PLUGIN_TARGET,
+  IOCTL_XUSB_GET_USER_INDEX,
+  IOCTL_XUSB_SUBMIT_REPORT,
+  resolveEffectiveInterceptionLayer,
+} from '../src/main/gamepadInterceptor';
+import { isGamepadVirtualKey, Win32InputBridge } from '../src/main/win32Input';
 import { ControllerButtonName, ControllerSnapshot } from '../src/shared/types';
 
 function makeSnapshot(
@@ -281,5 +294,84 @@ describe('ControllerInputStateMachine', () => {
 
     sm.processSnapshot(makeSnapshot({ kind: 'xbox', timestamp: 420 }));
     expect(sm.getViewState().activeTheme).toBe('xbox');
+  });
+});
+
+describe('Gamepad input interception engine', () => {
+  it('identifies VK_GAMEPAD_* range (0xC3..0xDA) strictly', () => {
+    expect(isGamepadVirtualKey(0xc2)).toBe(false);
+    expect(isGamepadVirtualKey(0xc3)).toBe(true);
+    expect(isGamepadVirtualKey(0xd0)).toBe(true);
+    expect(isGamepadVirtualKey(0xda)).toBe(true);
+    expect(isGamepadVirtualKey(0xdb)).toBe(false);
+    expect(isGamepadVirtualKey(0x41)).toBe(false);
+    expect(isGamepadVirtualKey(0x0d)).toBe(false);
+  });
+
+  it('computes exact HidHide and ViGEmBus IOCTL codes', () => {
+    expect(IOCTL_HIDHIDE_GET_WHITELIST).toBe(0x80016000);
+    expect(IOCTL_HIDHIDE_GET_ACTIVE).toBe(0x80016010);
+    expect(IOCTL_VIGEM_PLUGIN_TARGET).toBe(ctlCode(0x2a, 0x801, 0, 2));
+    expect(IOCTL_XUSB_SUBMIT_REPORT).toBe(ctlCode(0x2a, 0xa02, 0, 2));
+    expect(IOCTL_XUSB_GET_USER_INDEX).toBe(ctlCode(0x2a, 0xa05, 0, 3));
+  });
+
+  it('round-trips UTF-16LE MULTI_SZ lists cleanly for HidHide', () => {
+    const emptyBuf = encodeMultiSz([]);
+    expect(emptyBuf.length % 2).toBe(0);
+    expect(decodeMultiSz(emptyBuf)).toEqual([]);
+
+    const paths = [
+      '\\Device\\HarddiskVolume3\\Apps\\LTC Controller Input.exe',
+      'HID\\VID_054C&PID_0CE6&MI_03\\8&123456&0&0000',
+    ];
+    const encoded = encodeMultiSz(paths);
+    expect(encoded.length % 2).toBe(0);
+    expect(decodeMultiSz(encoded)).toEqual(paths);
+  });
+
+  it('encodes XUSB_SUBMIT_REPORT with accurate bitmasks, inverted Y axis, and neutral zeroing', () => {
+    const neutral = encodeXusbSubmitReport(1, null);
+    expect(neutral.length).toBe(20);
+    expect(neutral.readUInt32LE(0)).toBe(20);
+    expect(neutral.readUInt32LE(4)).toBe(1);
+    expect(neutral.readUInt16LE(8)).toBe(0);
+    expect(neutral.readUInt8(10)).toBe(0);
+    expect(neutral.readInt16LE(12)).toBe(0);
+    expect(neutral.readInt16LE(14)).toBe(0);
+
+    const active = encodeXusbSubmitReport(
+      1,
+      makeSnapshot({
+        pressed: ['A', 'LB', 'DPAD_UP', 'MENU'],
+        leftStickX: 0.5,
+        leftStickY: -1, // screen-up -> XInput +32767
+      }),
+    );
+    expect(active.readUInt16LE(8)).toBe(0x1000 | 0x0100 | 0x0001 | 0x0010);
+    expect(active.readInt16LE(12)).toBe(16384);
+    expect(active.readInt16LE(14)).toBe(32767);
+  });
+
+  it('resolves the strongest effective interception layer for each mode', () => {
+    expect(resolveEffectiveInterceptionLayer('auto', true)).toBe('driver_passthrough');
+    expect(resolveEffectiveInterceptionLayer('auto', false)).toBe('focus_shield');
+    expect(resolveEffectiveInterceptionLayer('driver', true)).toBe('driver_passthrough');
+    expect(resolveEffectiveInterceptionLayer('driver', false)).toBe('focus_shield');
+    expect(resolveEffectiveInterceptionLayer('focus_shield', true)).toBe('focus_shield');
+    expect(resolveEffectiveInterceptionLayer('focus_shield', false)).toBe('focus_shield');
+    expect(resolveEffectiveInterceptionLayer('direct_only', true)).toBe('vk_hook_only');
+    expect(resolveEffectiveInterceptionLayer('direct_only', false)).toBe('vk_hook_only');
+  });
+
+  it('can cleanly toggle WH_KEYBOARD_LL gamepad VK blocker on Windows without crashing', () => {
+    if (process.platform !== 'win32') return;
+    const bridge = new Win32InputBridge();
+    const installed = bridge.setGamepadVkBlockEnabled(true);
+    expect(installed).toBe(true);
+    expect(bridge.isGamepadVkBlockActive()).toBe(true);
+    bridge.setGamepadVkBlockEnabled(false);
+    expect(bridge.isGamepadVkBlockActive()).toBe(false);
+    bridge.dispose();
   });
 });

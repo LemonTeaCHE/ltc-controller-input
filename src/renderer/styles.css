@@ -98,6 +98,109 @@ body.overlay-body {
   pointer-events: none;
 }
 
+.overlay-root.focus-shield-mode {
+  pointer-events: auto;
+}
+
+.overlay-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.focus-shield-bar {
+  width: 368px;
+  height: 40px;
+  padding: 0 8px 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.focus-shield-bar.theme-ps {
+  background: rgba(18, 18, 22, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(20px);
+}
+
+.focus-shield-bar.theme-xbox {
+  background: rgba(22, 24, 24, 0.95);
+  border: 1px solid rgba(79, 209, 79, 0.45);
+  border-radius: 8px;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(16px);
+}
+
+.focus-shield-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.theme-ps .focus-shield-badge {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f4f4f6;
+}
+
+.theme-xbox .focus-shield-badge {
+  background: rgba(16, 124, 16, 0.65);
+  color: #e6f9e6;
+}
+
+.focus-shield-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13.5px;
+  font-family: inherit;
+  user-select: text;
+}
+
+.focus-shield-input::placeholder {
+  color: rgba(255, 255, 255, 0.42);
+  font-size: 12px;
+}
+
+.focus-shield-send {
+  height: 24px;
+  padding: 0 8px;
+  border: none;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: opacity 0.12s ease;
+}
+
+.focus-shield-send:hover {
+  opacity: 0.9;
+}
+
+.theme-ps .focus-shield-send {
+  border-radius: 999px;
+  background: #f4f4f6;
+  color: #111115;
+}
+
+.theme-xbox .focus-shield-send {
+  border-radius: 4px;
+  background: #107c10;
+  color: #ffffff;
+}
+
 .wheel-only-stage {
   display: flex;
   align-items: center;
@@ -900,4 +1003,31 @@ body.overlay-body {
   font-size: 12px;
   color: var(--danger-fg);
   margin-top: 6px;
+}
+
+.shield-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: var(--control-bg);
+  border: 1px solid var(--control-border);
+  color: var(--fg-muted);
+  flex-shrink: 0;
+}
+
+.shield-pill.active {
+  background: rgba(96, 205, 255, 0.16);
+  border-color: rgba(96, 205, 255, 0.42);
+  color: var(--accent);
+}
+
+.shield-pill.strong {
+  background: rgba(108, 203, 95, 0.16);
+  border-color: rgba(108, 203, 95, 0.45);
+  color: var(--ok-dot);
 }

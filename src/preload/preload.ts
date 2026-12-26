@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppConfig, OverlayViewState, ShuangpinScheme } from '../shared/types';
+import { AppConfig, InterceptionStatus, OverlayViewState, ShuangpinScheme } from '../shared/types';
 
 export interface ElectronApi {
   getConfig: () => Promise<AppConfig>;
@@ -12,6 +12,12 @@ export interface ElectronApi {
   getViewState: () => Promise<OverlayViewState>;
   onViewState: (listener: (state: OverlayViewState) => void) => () => void;
   setInputActive: (active: boolean) => Promise<boolean>;
+  getInterceptionStatus: () => Promise<InterceptionStatus>;
+  reprobeInterceptionDrivers: () => Promise<InterceptionStatus>;
+  openDriverDownload: (driver: 'hidhide' | 'vigem') => Promise<void>;
+  commitFocusShieldText: (text: string) => Promise<void>;
+  cancelFocusShield: () => Promise<void>;
+  onFocusShieldFocus: (listener: () => void) => () => void;
   testRumble: (intensity: 'tick' | 'confirm' | 'toggle') => Promise<void>;
   simulateControllerAction: (action: {
     kind?: 'xbox' | 'dualsense' | 'dualshock4';
@@ -43,6 +49,16 @@ const api: ElectronApi = {
     return () => ipcRenderer.removeListener('state:update', handler);
   },
   setInputActive: (active) => ipcRenderer.invoke('input:setActive', active),
+  getInterceptionStatus: () => ipcRenderer.invoke('interception:getStatus'),
+  reprobeInterceptionDrivers: () => ipcRenderer.invoke('interception:reprobe'),
+  openDriverDownload: (driver) => ipcRenderer.invoke('interception:openDownload', driver),
+  commitFocusShieldText: (text) => ipcRenderer.invoke('focusShield:commit', text),
+  cancelFocusShield: () => ipcRenderer.invoke('focusShield:cancel'),
+  onFocusShieldFocus: (listener) => {
+    const handler = () => listener();
+    ipcRenderer.on('focus-shield:focus', handler);
+    return () => ipcRenderer.removeListener('focus-shield:focus', handler);
+  },
   testRumble: (intensity) => ipcRenderer.invoke('controller:testRumble', intensity),
   simulateControllerAction: (action) => ipcRenderer.invoke('controller:simulate', action),
   stopSimulation: () => ipcRenderer.invoke('controller:stopSimulate'),
