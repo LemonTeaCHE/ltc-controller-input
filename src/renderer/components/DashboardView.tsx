@@ -10,16 +10,23 @@ import {
 } from '@shared/shuangpinSchemes';
 import {
   AppConfig,
+  AppInfo,
   ControllerButtonName,
   ImeActionId,
   InterceptionMode,
   OverlayViewState,
   ThemePreference,
+  UpdateState,
   WheelTrigger,
 } from '@shared/types';
 import {
+  Check,
+  CheckCircle2,
+  Copy,
+  Download,
   ExternalLink,
   Gamepad2,
+  Info,
   Keyboard,
   Palette,
   Power,
@@ -40,7 +47,14 @@ interface DashboardViewProps {
   onDeleteScheme: (schemeId: string) => Promise<void>;
 }
 
-type TabId = 'general' | 'keys' | 'appearance';
+type TabId = 'general' | 'keys' | 'appearance' | 'about';
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${bytes} B`;
+}
 
 const ALL_BUTTONS: ControllerButtonName[] = [
   'A', 'B', 'X', 'Y', 'LB', 'LT', 'RB', 'RT', 'LS', 'RS',
@@ -95,6 +109,64 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [previewTheme, setPreviewTheme] = useState<'playstation' | 'xbox'>('playstation');
   const [previewTrigger, setPreviewTrigger] = useState<WheelTrigger | null>('LB');
   const [reprobingDrivers, setReprobingDrivers] = useState(false);
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
+  const [installError, setInstallError] = useState<string | null>(null);
+  const [copiedInfo, setCopiedInfo] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    Promise.all([window.ltcApi.getAppInfo(), window.ltcApi.getUpdateState()]).then(
+      ([info, upd]) => {
+        if (mounted) {
+          setAppInfo(info);
+          setUpdateState(upd);
+        }
+      },
+    );
+    const unsubUpdate = window.ltcApi.onUpdateState((next) => {
+      setUpdateState(next);
+    });
+    const unsubNav = window.ltcApi.onNavigateTab((nextTab) => {
+      setTab(nextTab);
+    });
+    return () => {
+      mounted = false;
+      unsubUpdate();
+      unsubNav();
+    };
+  }, []);
+
+  const hasUpdateBadge = Boolean(
+    updateState &&
+      (updateState.phase === 'available' ||
+        updateState.phase === 'downloading' ||
+        updateState.phase === 'downloaded'),
+  );
+
+  const handleInstallUpdate = async () => {
+    setInstallError(null);
+    const res = await window.ltcApi.installUpdate();
+    if (!res.ok && res.error) {
+      setInstallError(res.error);
+    }
+  };
+
+  const handleCopyDiagnosticInfo = async () => {
+    const lines = [
+      `App: ${appInfo?.name ?? 'LTC Controller Input'} v${appInfo?.version ?? '0.2.0'} (${appInfo?.distribution ?? 'unknown'})`,
+      `Runtime: Electron ${appInfo?.electronVersion ?? '-'} / Chromium ${appInfo?.chromeVersion ?? '-'} / Node ${appInfo?.nodeVersion ?? '-'}`,
+      `OS: ${appInfo?.platform ?? 'win32'} (${appInfo?.arch ?? 'x64'})`,
+      `Controller: ${viewState?.controllerConnected ? `${viewState.controllerName} (${viewState.controllerKind})` : 'disconnected'}`,
+      `Interception: mode=${config.interceptionMode}, effective=${interception?.effectiveLayer ?? 'unknown'}, hidHide=${Boolean(interception?.drivers.hidHideAccessible)}, vigem=${Boolean(interception?.drivers.vigemInstalled)}`,
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join('\n'));
+      setCopiedInfo(true);
+      setTimeout(() => setCopiedInfo(false), 1800);
+    } catch {
+    }
+  };
 
   const handleReprobeDrivers = async () => {
     setReprobingDrivers(true);
@@ -221,6 +293,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           onClick={() => setTab('appearance')}
         >
           <Palette size={16} /> 外观
+        </button>
+        <button
+          type="button"
+          className={`win11-nav-item ${tab === 'about' ? 'active' : ''}`}
+          onClick={() => setTab('about')}
+        >
+          <Info size={16} />
+          <span>关于</span>
+          {hasUpdateBadge && <span className="nav-update-dot" title="有可用新版本" />}
         </button>
 
         <div className="win11-nav-footer">
@@ -736,6 +817,249 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       恢复默认
                     </button>
                   </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {tab === 'about' && (
+            <div>
+              <h1 className="win11-page-title">关于</h1>
+
+              <div className="win11-card win11-card-pad about-hero">
+                <div className="about-hero-left">
+                  <div className="about-logo" aria-hidden="true">
+                    <svg width="36" height="36" viewBox="0 0 32 32">
+                      <rect width="32" height="32" rx="8" fill="#0d1322" />
+                      <circle cx="16" cy="16" r="10.5" fill="none" stroke="#38bdf8" strokeWidth="3" />
+                      <circle cx="16" cy="16" r="4" fill="#10b981" />
+                    </svg>
+                  </div>
+                  <div className="about-hero-meta">
+                    <div className="about-title-line">
+                      <span className="about-app-name">{appInfo?.name ?? 'LTC Controller Input'}</span>
+                      <span className="key-chip lit">v{appInfo?.version ?? '0.2.0'}</span>
+                      <span className="key-chip">
+                        {appInfo?.distribution === 'portable'
+                          ? '便携版'
+                          : appInfo?.distribution === 'installed'
+                            ? '安装版'
+                            : '开发模式'}
+                      </span>
+                    </div>
+                    <div className="win11-row-sub">
+                      基于双拼两步轮盘的 Windows 手柄中文输入工具 · 直驱本机输入法
+                    </div>
+                  </div>
+                </div>
+                <div className="chip-row">
+                  <button
+                    type="button"
+                    className="w11-btn w11-btn-sm"
+                    onClick={() => window.ltcApi.openProjectLink('repo')}
+                  >
+                    <ExternalLink size={12} /> GitHub 仓库
+                  </button>
+                  <button
+                    type="button"
+                    className="w11-btn w11-btn-sm"
+                    onClick={() => window.ltcApi.openProjectLink('releases')}
+                  >
+                    <ExternalLink size={12} /> Releases
+                  </button>
+                </div>
+              </div>
+
+              <div className="win11-section-head">
+                <span className="win11-section-label">软件更新</span>
+              </div>
+              <div className="win11-card">
+                <div className="win11-row">
+                  <div className="key-label-group">
+                    <span className="win11-row-title">
+                      {updateState?.phase === 'checking' && '正在检查 GitHub 最新版本...'}
+                      {updateState?.phase === 'up_to_date' && '当前已是最新版本'}
+                      {updateState?.phase === 'available' &&
+                        `发现新版本 v${updateState.latestVersion}`}
+                      {updateState?.phase === 'downloading' &&
+                        `正在下载 v${updateState.latestVersion} (${updateState.downloadProgress}%)`}
+                      {updateState?.phase === 'downloaded' &&
+                        `v${updateState.latestVersion} 已下载完成`}
+                      {updateState?.phase === 'installing' && '正在启动更新程序...'}
+                      {updateState?.phase === 'error' && '检查或下载更新时出错'}
+                      {(!updateState || updateState.phase === 'idle') && '通过 GitHub Releases 获取更新'}
+                    </span>
+                    <span className="win11-row-sub">
+                      {updateState?.phase === 'downloading'
+                        ? `${formatBytes(updateState.downloadedBytes)} / ${formatBytes(updateState.totalBytes)}`
+                        : updateState?.phase === 'available' && updateState.asset
+                          ? `匹配安装包：${updateState.asset.name} (${formatBytes(updateState.asset.size)})`
+                          : updateState?.lastCheckedAt
+                            ? `上次检查：${new Date(updateState.lastCheckedAt).toLocaleString()}`
+                            : '点击右侧按钮检查新版本'}
+                    </span>
+                  </div>
+
+                  <div className="chip-row">
+                    {updateState?.phase === 'available' && (
+                      <>
+                        {updateState.asset && (
+                          <button
+                            type="button"
+                            className="w11-btn w11-btn-accent w11-btn-sm"
+                            onClick={() => window.ltcApi.downloadUpdate()}
+                          >
+                            <Download size={12} /> 下载更新
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="w11-btn w11-btn-sm"
+                          onClick={() => window.ltcApi.openProjectLink('latest_release')}
+                        >
+                          <ExternalLink size={12} /> 发布页
+                        </button>
+                        <button
+                          type="button"
+                          className="w11-btn w11-btn-sm"
+                          title="重新检查更新"
+                          onClick={() => window.ltcApi.checkForUpdates()}
+                        >
+                          <RefreshCw size={12} />
+                        </button>
+                      </>
+                    )}
+
+                    {updateState?.phase === 'downloading' && (
+                      <button
+                        type="button"
+                        className="w11-btn w11-btn-danger w11-btn-sm"
+                        onClick={() => window.ltcApi.cancelUpdateDownload()}
+                      >
+                        取消下载
+                      </button>
+                    )}
+
+                    {updateState?.phase === 'downloaded' && (
+                      <>
+                        <button
+                          type="button"
+                          className="w11-btn w11-btn-accent w11-btn-sm"
+                          onClick={handleInstallUpdate}
+                        >
+                          <CheckCircle2 size={12} />
+                          {appInfo?.distribution === 'portable' ? '替换并重启' : '立即安装并重启'}
+                        </button>
+                        <button
+                          type="button"
+                          className="w11-btn w11-btn-sm"
+                          title="重新检查更新"
+                          onClick={() => window.ltcApi.checkForUpdates()}
+                        >
+                          <RefreshCw size={12} />
+                        </button>
+                      </>
+                    )}
+
+                    {(updateState?.phase === 'idle' ||
+                      updateState?.phase === 'up_to_date' ||
+                      updateState?.phase === 'error' ||
+                      updateState?.phase === 'checking' ||
+                      !updateState) && (
+                      <button
+                        type="button"
+                        className="w11-btn w11-btn-accent w11-btn-sm"
+                        disabled={updateState?.phase === 'checking'}
+                        onClick={() => window.ltcApi.checkForUpdates()}
+                      >
+                        <RefreshCw size={12} />
+                        {updateState?.phase === 'checking' ? '检查中...' : '检查更新'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {updateState?.phase === 'downloading' && (
+                  <div className="update-progress-wrap">
+                    <div className="update-progress-track">
+                      <div
+                        className="update-progress-fill"
+                        style={{ width: `${Math.max(2, updateState.downloadProgress)}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {(updateState?.error || installError) && (
+                  <div className="update-error-row">
+                    <span className="error-text" style={{ marginTop: 0 }}>
+                      {installError ?? updateState?.error}
+                    </span>
+                  </div>
+                )}
+
+                {updateState?.releaseNotes &&
+                  (updateState.phase === 'available' ||
+                    updateState.phase === 'downloading' ||
+                    updateState.phase === 'downloaded') && (
+                    <div className="update-notes-box">
+                      <div className="update-notes-title">
+                        <span>
+                          更新说明（{updateState.releaseName ?? `v${updateState.latestVersion}`}）
+                        </span>
+                        {updateState.publishedAt && (
+                          <span className="win11-row-sub">
+                            {new Date(updateState.publishedAt).toLocaleDateString()}
+                          </span>
+                        )}
+                      </div>
+                      <pre className="update-notes-body">{updateState.releaseNotes}</pre>
+                    </div>
+                  )}
+
+                <div className="win11-row">
+                  <div className="key-label-group">
+                    <span className="win11-row-title">启动时自动检查更新</span>
+                    <span className="win11-row-sub">静默查询 GitHub Releases，仅发现新版本时提示</span>
+                  </div>
+                  <Win11Toggle
+                    checked={config.autoCheckUpdates}
+                    onChange={(v) => onUpdateConfig({ autoCheckUpdates: v })}
+                  />
+                </div>
+              </div>
+
+              <div className="win11-section-head">
+                <span className="win11-section-label">版本与环境信息</span>
+                <button
+                  type="button"
+                  className="w11-btn w11-btn-sm"
+                  onClick={handleCopyDiagnosticInfo}
+                >
+                  {copiedInfo ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedInfo ? '已复制' : '复制环境信息'}
+                </button>
+              </div>
+              <div className="win11-card">
+                <div className="win11-row">
+                  <span className="win11-row-title">当前版本</span>
+                  <span className="win11-row-sub">v{appInfo?.version ?? '0.2.0'}</span>
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">运行环境</span>
+                  <span className="win11-row-sub">
+                    Electron {appInfo?.electronVersion ?? '-'} · Chromium {appInfo?.chromeVersion ?? '-'} · Node {appInfo?.nodeVersion ?? '-'}
+                  </span>
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">系统架构</span>
+                  <span className="win11-row-sub">
+                    {appInfo?.platform ?? 'win32'} ({appInfo?.arch ?? 'x64'})
+                  </span>
+                </div>
+                <div className="win11-row">
+                  <span className="win11-row-title">开源协议</span>
+                  <span className="win11-row-sub">{appInfo?.license ?? 'MIT'} License</span>
                 </div>
               </div>
             </div>

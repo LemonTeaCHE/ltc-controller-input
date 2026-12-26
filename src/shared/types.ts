@@ -33,6 +33,55 @@ export interface InterceptionStatus {
   drivers: DriverCapabilities;
 }
 
+export type AppDistributionKind = 'portable' | 'installed' | 'development';
+
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'available'
+  | 'downloading'
+  | 'downloaded'
+  | 'installing'
+  | 'error';
+
+export interface ReleaseAssetInfo {
+  name: string;
+  downloadUrl: string;
+  size: number;
+}
+
+export interface UpdateState {
+  phase: UpdatePhase;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseName: string | null;
+  releaseNotes: string | null;
+  releaseUrl: string | null;
+  publishedAt: string | null;
+  asset: ReleaseAssetInfo | null;
+  downloadProgress: number;
+  downloadedBytes: number;
+  totalBytes: number;
+  downloadedFilePath: string | null;
+  lastCheckedAt: number | null;
+  error: string | null;
+}
+
+export interface AppInfo {
+  name: string;
+  version: string;
+  distribution: AppDistributionKind;
+  platform: string;
+  arch: string;
+  electronVersion: string;
+  chromeVersion: string;
+  nodeVersion: string;
+  repoUrl: string;
+  releasesUrl: string;
+  license: string;
+}
+
 export type WheelTrigger = 'LB' | 'LT' | 'RB' | 'RT';
 
 export type SubMode = 'pinyin' | 'symbol';
@@ -145,6 +194,7 @@ export interface AppConfig {
   followCaret: boolean;
   interceptionMode: InterceptionMode;
   focusShieldAutoEnter: boolean;
+  autoCheckUpdates: boolean;
 }
 
 export interface ControllerSnapshot {

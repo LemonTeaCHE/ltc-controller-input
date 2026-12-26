@@ -1,5 +1,12 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { AppConfig, InterceptionStatus, OverlayViewState, ShuangpinScheme } from '../shared/types';
+import {
+  AppConfig,
+  AppInfo,
+  InterceptionStatus,
+  OverlayViewState,
+  ShuangpinScheme,
+  UpdateState,
+} from '../shared/types';
 
 export interface ElectronApi {
   getConfig: () => Promise<AppConfig>;
@@ -18,6 +25,15 @@ export interface ElectronApi {
   commitFocusShieldText: (text: string) => Promise<void>;
   cancelFocusShield: () => Promise<void>;
   onFocusShieldFocus: (listener: () => void) => () => void;
+  getAppInfo: () => Promise<AppInfo>;
+  getUpdateState: () => Promise<UpdateState>;
+  onUpdateState: (listener: (state: UpdateState) => void) => () => void;
+  checkForUpdates: () => Promise<UpdateState>;
+  downloadUpdate: () => Promise<UpdateState>;
+  cancelUpdateDownload: () => Promise<UpdateState>;
+  installUpdate: () => Promise<{ ok: boolean; error?: string }>;
+  openProjectLink: (target: 'repo' | 'releases' | 'latest_release') => Promise<void>;
+  onNavigateTab: (listener: (tab: 'general' | 'keys' | 'appearance' | 'about') => void) => () => void;
   testRumble: (intensity: 'tick' | 'confirm' | 'toggle') => Promise<void>;
   simulateControllerAction: (action: {
     kind?: 'xbox' | 'dualsense' | 'dualshock4';
@@ -58,6 +74,30 @@ const api: ElectronApi = {
     const handler = () => listener();
     ipcRenderer.on('focus-shield:focus', handler);
     return () => ipcRenderer.removeListener('focus-shield:focus', handler);
+  },
+  getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
+  getUpdateState: () => ipcRenderer.invoke('update:getState'),
+  onUpdateState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => {
+      listener(state);
+    };
+    ipcRenderer.on('update:state', handler);
+    return () => ipcRenderer.removeListener('update:state', handler);
+  },
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  cancelUpdateDownload: () => ipcRenderer.invoke('update:cancelDownload'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  openProjectLink: (target) => ipcRenderer.invoke('app:openProjectLink', target),
+  onNavigateTab: (listener) => {
+    const handler = (
+      _event: Electron.IpcRendererEvent,
+      tab: 'general' | 'keys' | 'appearance' | 'about',
+    ) => {
+      listener(tab);
+    };
+    ipcRenderer.on('dashboard:navigate', handler);
+    return () => ipcRenderer.removeListener('dashboard:navigate', handler);
   },
   testRumble: (intensity) => ipcRenderer.invoke('controller:testRumble', intensity),
   simulateControllerAction: (action) => ipcRenderer.invoke('controller:simulate', action),

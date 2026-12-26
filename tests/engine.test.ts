@@ -29,6 +29,13 @@ import {
   resolveEffectiveInterceptionLayer,
 } from '../src/main/gamepadInterceptor';
 import { isGamepadVirtualKey, Win32InputBridge } from '../src/main/win32Input';
+import {
+  compareSemver,
+  detectDistribution,
+  isSafeGithubDownloadUrl,
+  normalizeVersion,
+  selectReleaseAsset,
+} from '../src/main/updateService';
 import { ControllerButtonName, ControllerSnapshot } from '../src/shared/types';
 
 function makeSnapshot(
@@ -373,5 +380,53 @@ describe('Gamepad input interception engine', () => {
     bridge.setGamepadVkBlockEnabled(false);
     expect(bridge.isGamepadVkBlockActive()).toBe(false);
     bridge.dispose();
+  });
+});
+
+describe('UpdateService version comparison and asset selection', () => {
+  it('normalizes and compares semantic versions including prereleases', () => {
+    expect(normalizeVersion('v0.2.0')).toBe('0.2.0');
+    expect(compareSemver('0.2.0', '0.1.0')).toBe(1);
+    expect(compareSemver('v0.2.0', '0.2.0')).toBe(0);
+    expect(compareSemver('0.1.9', '0.2.0')).toBe(-1);
+    expect(compareSemver('0.2.0', '0.2.0-beta.1')).toBe(1);
+    expect(compareSemver('0.2.0-beta.2', '0.2.0-beta.1')).toBe(1);
+    expect(compareSemver('1.0.0', '0.99.99')).toBe(1);
+  });
+
+  it('validates trusted GitHub release download URLs', () => {
+    expect(
+      isSafeGithubDownloadUrl(
+        'https://github.com/LemonTeaCHE/ltc-controller-input/releases/download/v0.2.0/LTC-Controller-Input-0.2.0-Portable.exe',
+      ),
+    ).toBe(true);
+    expect(
+      isSafeGithubDownloadUrl('https://objects.githubusercontent.com/github-production-release-asset/foo.exe'),
+    ).toBe(true);
+    expect(isSafeGithubDownloadUrl('http://github.com/insecure.exe')).toBe(false);
+    expect(isSafeGithubDownloadUrl('https://evil.example.com/fake.exe')).toBe(false);
+  });
+
+  it('detects distribution kind and selects matching EXE asset', () => {
+    expect(detectDistribution(false, {})).toBe('development');
+    expect(detectDistribution(true, { PORTABLE_EXECUTABLE_FILE: 'D:\\LTC-Portable.exe' })).toBe('portable');
+    expect(detectDistribution(true, {})).toBe('installed');
+
+    const assets = [
+      {
+        name: 'LTC-Controller-Input-0.2.0-Portable.exe',
+        downloadUrl: 'https://github.com/LemonTeaCHE/ltc-controller-input/releases/download/v0.2.0/LTC-Controller-Input-0.2.0-Portable.exe',
+        size: 80_000_000,
+      },
+      {
+        name: 'LTC-Controller-Input-0.2.0-Setup.exe',
+        downloadUrl: 'https://github.com/LemonTeaCHE/ltc-controller-input/releases/download/v0.2.0/LTC-Controller-Input-0.2.0-Setup.exe',
+        size: 82_000_000,
+      },
+    ];
+
+    expect(selectReleaseAsset(assets, 'portable')?.name).toBe('LTC-Controller-Input-0.2.0-Portable.exe');
+    expect(selectReleaseAsset(assets, 'installed')?.name).toBe('LTC-Controller-Input-0.2.0-Setup.exe');
+    expect(selectReleaseAsset(assets, 'development')?.name).toBe('LTC-Controller-Input-0.2.0-Setup.exe');
   });
 });

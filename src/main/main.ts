@@ -15,6 +15,11 @@ import {
   GamepadInterceptor,
   resolveEffectiveInterceptionLayer,
 } from './gamepadInterceptor';
+import {
+  GITHUB_RELEASES_URL,
+  GITHUB_REPO_URL,
+  UpdateService,
+} from './updateService';
 import { buildFallbackAnchor, Win32InputBridge } from './win32Input';
 import { ControllerInputStateMachine, MachineEffect } from '../shared/inputStateMachine';
 import { validateCustomSchemeJson } from '../shared/shuangpinSchemes';
@@ -25,6 +30,7 @@ import {
   ControllerSnapshot,
   InterceptionStatus,
   OverlayViewState,
+  UpdateState,
   WheelTrigger,
 } from '../shared/types';
 
@@ -46,8 +52,10 @@ let configStore: ConfigStore;
 let win32Input: Win32InputBridge;
 let controllerService: ControllerService;
 let gamepadInterceptor: GamepadInterceptor;
+let updateService: UpdateService;
 let stateMachine: ControllerInputStateMachine;
 let pollTimer: NodeJS.Timeout | null = null;
+let startupUpdateTimer: NodeJS.Timeout | null = null;
 let lastBroadcastHash = '';
 
 let focusShieldActive = false;
@@ -465,10 +473,35 @@ function startPollingLoop(): void {
   }, 8);
 }
 
+function openDashboardOnTab(tab?: 'general' | 'keys' | 'appearance' | 'about'): void {
+  if (!dashboardWindow || dashboardWindow.isDestroyed()) return;
+  dashboardWindow.show();
+  dashboardWindow.focus();
+  broadcastState(true);
+  if (tab) {
+    dashboardWindow.webContents.send('dashboard:navigate', tab);
+  }
+}
+
+function broadcastUpdateState(state: UpdateState): void {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.webContents.send('update:state', state);
+  }
+  rebuildTrayMenu();
+}
+
 function rebuildTrayMenu(): void {
   if (!tray) return;
   const active = stateMachine.isActive();
   const config = configStore.get();
+  const updateState = updateService?.getState();
+  const hasNewVersion =
+    updateState &&
+    (updateState.phase === 'available' ||
+      updateState.phase === 'downloading' ||
+      updateState.phase === 'downloaded') &&
+    updateState.latestVersion;
+
   const menu = Menu.buildFromTemplate([
     {
       label: active ? '● 输入模式已开启（点击关闭）' : '○ 输入模式已休眠（点击开启）',
@@ -481,11 +514,16 @@ function rebuildTrayMenu(): void {
     { type: 'separator' },
     {
       label: '打开设置与向导面板',
+      click: () => openDashboardOnTab(),
+    },
+    {
+      label: hasNewVersion
+        ? `★ 发现新版本 v${updateState.latestVersion}（点击更新）`
+        : `关于与检查更新 (v${app.getVersion()})`,
       click: () => {
-        if (dashboardWindow) {
-          dashboardWindow.show();
-          dashboardWindow.focus();
-          broadcastState(true);
+        openDashboardOnTab('about');
+        if (!hasNewVersion && updateService && updateState?.phase !== 'checking') {
+          void updateService.checkForUpdates();
         }
       },
     },
@@ -702,11 +740,43 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('window:openDashboard', () => {
-    if (dashboardWindow) {
-      dashboardWindow.show();
-      dashboardWindow.focus();
-    }
+    openDashboardOnTab();
   });
+
+  ipcMain.handle('app:getInfo', () => updateService.getAppInfo());
+
+  ipcMain.handle('update:getState', () => updateService.getState());
+
+  ipcMain.handle('update:check', () => updateService.checkForUpdates());
+
+  ipcMain.handle('update:download', () => updateService.downloadUpdate());
+
+  ipcMain.handle('update:cancelDownload', () => updateService.cancelDownload());
+
+  ipcMain.handle('update:install', () =>
+    updateService.installDownloadedUpdate(() => {
+      isQuitting = true;
+      app.quit();
+    }),
+  );
+
+  ipcMain.handle(
+    'app:openProjectLink',
+    async (_e, target: 'repo' | 'releases' | 'latest_release') => {
+      if (target === 'repo') {
+        await shell.openExternal(GITHUB_REPO_URL);
+        return;
+      }
+      if (target === 'latest_release') {
+        const latestUrl = updateService.getState().releaseUrl;
+        if (latestUrl && latestUrl.startsWith(`${GITHUB_REPO_URL}/`)) {
+          await shell.openExternal(latestUrl);
+          return;
+        }
+      }
+      await shell.openExternal(GITHUB_RELEASES_URL);
+    },
+  );
 
   ipcMain.handle('app:quit', () => {
     isQuitting = true;
@@ -730,6 +800,12 @@ if (!gotLock) {
     win32Input = new Win32InputBridge();
     controllerService = new ControllerService();
     gamepadInterceptor = new GamepadInterceptor();
+    updateService = new UpdateService({
+      currentVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+      tempDir: app.getPath('temp'),
+      onStateChange: (next) => broadcastUpdateState(next),
+    });
     controllerService.setTriggerThreshold(configStore.get().triggerThreshold);
     stateMachine = new ControllerInputStateMachine(configStore.get());
 
@@ -739,22 +815,33 @@ if (!gotLock) {
     dashboardWindow = createDashboardWindow();
 
     tray = new Tray(createTrayIcon());
-    tray.setToolTip('LTC 控制器双拼输入法');
+    tray.setToolTip(`LTC 控制器双拼输入法 v${app.getVersion()}`);
     tray.on('double-click', () => {
-      dashboardWindow?.show();
-      dashboardWindow?.focus();
+      openDashboardOnTab();
     });
     rebuildTrayMenu();
 
     startPollingLoop();
+
+    if (configStore.get().autoCheckUpdates) {
+      startupUpdateTimer = setTimeout(() => {
+        startupUpdateTimer = null;
+        void updateService.checkForUpdates();
+      }, 6000);
+    }
   });
 
   app.on('before-quit', () => {
     isQuitting = true;
+    if (startupUpdateTimer) {
+      clearTimeout(startupUpdateTimer);
+      startupUpdateTimer = null;
+    }
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
+    updateService?.dispose();
     win32Input?.dispose();
     gamepadInterceptor?.dispose();
     controllerService?.dispose();

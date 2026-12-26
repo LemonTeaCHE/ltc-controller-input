@@ -71,4 +71,5 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
   followCaret: true,
   interceptionMode: 'auto',
   focusShieldAutoEnter: false,
+  autoCheckUpdates: true,
 };
