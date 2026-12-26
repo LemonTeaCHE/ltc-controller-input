@@ -89,27 +89,34 @@
 
 ## 快速开始
 
-### 环境要求
+### 玩家直接运行（推荐）
 
-- Windows 10 / Windows 11（64 位，Windows 11 下自动启用原生 Mica 效果）
-- Node.js 20+（无需安装 Rust 或 C++ 编译工具链）
+前往本仓库右侧 **Releases** 页面下载最新版本，无需安装 Node.js 或任何驱动：
 
-### 安装与运行
+- **`LTC-Controller-Input-x.x.x-Portable.exe`**：绿色便携版，双击即用。
+- **`LTC-Controller-Input-x.x.x-Setup.exe`**：标准安装版，支持创建桌面与开始菜单快捷方式。
+
+系统要求：Windows 10 / Windows 11（64 位，Windows 11 下自动启用原生 Mica 材质）。
+
+### 从源码运行（开发者）
+
+需要 Node.js 20+（无需安装 Rust 或 C++ 编译工具链）：
 
 ```bash
-git clone <your-repo-url>
-cd ltc-controler-input
+git clone https://github.com/LemonTeaCHE/ltc-controller-input.git
+cd ltc-controller-input
 npm install
 npm start
 ```
 
-### 开发与测试
+### 开发、测试与打包 EXE
 
 ```bash
 npm run dev        # Vite 热更新 + Electron 开发模式
 npm run typecheck  # TypeScript 类型检查
 npm test           # 运行核心引擎单元测试
 npm run build      # 编译主进程与前端生产包
+npm run dist       # 打包 Windows 便携版与安装版 EXE（输出至 release/）
 ```
 
 ## 自定义双拼方案 (JSON)
