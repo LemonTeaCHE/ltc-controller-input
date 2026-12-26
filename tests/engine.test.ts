@@ -1,0 +1,285 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FINAL_GROUPS,
+  INITIAL_GROUPS,
+  isValidSyllable,
+} from '../src/shared/pinyinData';
+import {
+  findSchemeById,
+  resolveFinalKeys,
+  resolveFullSyllableKeys,
+  resolveInitialKeys,
+  validateCustomSchemeJson,
+} from '../src/shared/shuangpinSchemes';
+import { DEFAULT_APP_CONFIG } from '../src/shared/imePresets';
+import {
+  ControllerInputStateMachine,
+  pickSectorSlot,
+} from '../src/shared/inputStateMachine';
+import { ControllerButtonName, ControllerSnapshot } from '../src/shared/types';
+
+function makeSnapshot(
+  overrides: Partial<ControllerSnapshot> & { pressed?: ControllerButtonName[] } = {},
+): ControllerSnapshot {
+  const buttons: Record<ControllerButtonName, boolean> = {
+    A: false,
+    B: false,
+    X: false,
+    Y: false,
+    LB: false,
+    RB: false,
+    LT: false,
+    RT: false,
+    LS: false,
+    RS: false,
+    DPAD_UP: false,
+    DPAD_DOWN: false,
+    DPAD_LEFT: false,
+    DPAD_RIGHT: false,
+    VIEW: false,
+    MENU: false,
+    TOUCHPAD: false,
+  };
+  for (const b of overrides.pressed ?? []) {
+    buttons[b] = true;
+  }
+  return {
+    connected: true,
+    kind: overrides.kind ?? 'dualsense',
+    name: overrides.name ?? 'Test Controller',
+    leftStickX: overrides.leftStickX ?? 0,
+    leftStickY: overrides.leftStickY ?? 0,
+    rightStickX: 0,
+    rightStickY: 0,
+    leftTrigger: buttons.LT ? 1 : 0,
+    rightTrigger: buttons.RT ? 1 : 0,
+    buttons,
+    timestamp: overrides.timestamp ?? 1000,
+  };
+}
+
+describe('Pinyin phonetic grouping & valid syllable table', () => {
+  it('contains 24 initials across 4 phonetic wheels and 33 finals without separate ün/üan', () => {
+    const allInitials = Object.values(INITIAL_GROUPS).flat();
+    const allFinals = Object.values(FINAL_GROUPS).flat();
+    expect(allInitials).toHaveLength(24);
+    expect(allFinals).toHaveLength(33);
+
+    const finalIds = new Set(allFinals.map((f) => f.id));
+    expect(finalIds.has('ün')).toBe(false);
+    expect(finalIds.has('üan')).toBe(false);
+    expect(finalIds.has('vn')).toBe(false);
+    expect(finalIds.has('van')).toBe(false);
+    expect(finalIds.has('un')).toBe(true);
+    expect(finalIds.has('uan')).toBe(true);
+  });
+
+  it('allows typing-standard j/q/x/y + un/uan/u/ue and blocks invalid combinations', () => {
+    expect(isValidSyllable('j', 'un')).toBe(true);
+    expect(isValidSyllable('q', 'uan')).toBe(true);
+    expect(isValidSyllable('y', 'uan')).toBe(true);
+    expect(isValidSyllable('x', 'ue')).toBe(true);
+    expect(isValidSyllable('n', 'v')).toBe(true);
+    expect(isValidSyllable('l', 'ue')).toBe(true);
+    expect(isValidSyllable('f', 'iang')).toBe(false);
+    expect(isValidSyllable('f', 'i')).toBe(false);
+    expect(isValidSyllable('zero', 'uang')).toBe(false);
+  });
+});
+
+describe('Shuangpin & Quanpin dispatch rules', () => {
+  it('resolves Xiaohe Shuangpin shuangpin -> ulpb and zero-initial correctly', () => {
+    const xiaohe = findSchemeById('xiaohe');
+    expect(resolveFullSyllableKeys(xiaohe, 'sh', 'uang')).toBe('ul');
+    expect(resolveFullSyllableKeys(xiaohe, 'p', 'in')).toBe('pb');
+    expect(resolveInitialKeys(xiaohe, 'zero')).toBeNull();
+    expect(resolveFinalKeys(xiaohe, 'zero', 'a')).toBe('aa');
+    expect(resolveFinalKeys(xiaohe, 'zero', 'ang')).toBe('ah');
+    expect(resolveFullSyllableKeys(xiaohe, 'j', 'un')).toBe('jy');
+    expect(resolveFullSyllableKeys(xiaohe, 'q', 'uan')).toBe('qr');
+  });
+
+  it('resolves Quanpin including n/l + ue -> nve/lve', () => {
+    const quanpin = findSchemeById('quanpin');
+    expect(resolveFullSyllableKeys(quanpin, 'sh', 'uang')).toBe('shuang');
+    expect(resolveFullSyllableKeys(quanpin, 'p', 'in')).toBe('pin');
+    expect(resolveFullSyllableKeys(quanpin, 'n', 'ue')).toBe('nve');
+    expect(resolveFullSyllableKeys(quanpin, 'l', 'ue')).toBe('lve');
+    expect(resolveFullSyllableKeys(quanpin, 'j', 'ue')).toBe('jue');
+    expect(resolveFullSyllableKeys(quanpin, 'zero', 'ang')).toBe('ang');
+  });
+
+  it('resolves Microsoft Shuangpin special keys (;, o-zero, n:v, n:ue)', () => {
+    const ms = findSchemeById('microsoft');
+    expect(resolveFullSyllableKeys(ms, 'b', 'ing')).toBe('b;');
+    expect(resolveFullSyllableKeys(ms, 'zero', 'ang')).toBe('oh');
+    expect(resolveFullSyllableKeys(ms, 'n', 'v')).toBe('ny');
+    expect(resolveFullSyllableKeys(ms, 'n', 'ue')).toBe('nv');
+    expect(resolveFullSyllableKeys(ms, 'j', 'ue')).toBe('jt');
+  });
+
+  it('validates custom Shuangpin JSON payloads cleanly', () => {
+    const bad = validateCustomSchemeJson({ name: 'Broken' });
+    expect(bad.ok).toBe(false);
+
+    const xiaohe = findSchemeById('xiaohe');
+    const good = validateCustomSchemeJson({
+      name: 'My Custom',
+      initials: xiaohe.initials,
+      finals: xiaohe.finals,
+      zeroInitial: xiaohe.zeroInitial,
+    });
+    expect(good.ok).toBe(true);
+  });
+});
+
+describe('ControllerInputStateMachine', () => {
+  it('activates when anti-conflict combo (LB+LT+RS) is held past holdMs and prevents bounce double-toggle', () => {
+    const sm = new ControllerInputStateMachine({ ...DEFAULT_APP_CONFIG, schemeId: 'xiaohe' });
+    expect(sm.isActive()).toBe(false);
+
+    sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1000 }));
+    expect(sm.isActive()).toBe(false);
+
+    sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1040 }));
+    expect(sm.isActive()).toBe(false);
+
+    const openEffects = sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1070 }));
+    expect(sm.isActive()).toBe(true);
+    expect(openEffects.some((e) => e.type === 'mode_toggled' && e.active)).toBe(true);
+
+    sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT'], timestamp: 1100 }));
+    sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1120 }));
+    sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1200 }));
+    expect(sm.isActive()).toBe(true);
+
+    sm.processSnapshot(makeSnapshot({ pressed: [], timestamp: 1550 }));
+    sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1600 }));
+    const closeEffects = sm.processSnapshot(makeSnapshot({ pressed: ['LB', 'LT', 'RS'], timestamp: 1670 }));
+    expect(sm.isActive()).toBe(false);
+    expect(closeEffects.some((e) => e.type === 'mode_toggled' && !e.active)).toBe(true);
+  });
+
+  it('dispatches immediately on non-zero initial and auto-backspaces on Step 2 B cancel', () => {
+    const sm = new ControllerInputStateMachine({ ...DEFAULT_APP_CONFIG, schemeId: 'quanpin' });
+    sm.setActive(true);
+
+    const angleSh = -Math.PI / 2 + 2 * ((Math.PI * 2) / 7);
+    const sx = Math.cos(angleSh);
+    const sy = Math.sin(angleSh);
+
+    sm.processSnapshot(makeSnapshot({ pressed: ['RB'], leftStickX: sx, leftStickY: sy, timestamp: 100 }));
+    const confirmInitialEffects = sm.processSnapshot(
+      makeSnapshot({ pressed: ['RB', 'A'], leftStickX: sx, leftStickY: sy, timestamp: 120 }),
+    );
+    expect(confirmInitialEffects).toContainEqual({ type: 'emit_ascii', text: 'sh' });
+    expect(sm.getViewState().step).toBe('final');
+
+    const cancelEffects = sm.processSnapshot(makeSnapshot({ pressed: ['B'], timestamp: 150 }));
+    expect(cancelEffects).toContainEqual({
+      type: 'emit_key',
+      spec: { key: 'Backspace' },
+      repeatCount: 2,
+    });
+    expect(sm.getViewState().step).toBe('initial');
+  });
+
+  it('delays dispatch for zero-initial until Step 2 final is chosen', () => {
+    const sm = new ControllerInputStateMachine({ ...DEFAULT_APP_CONFIG, schemeId: 'xiaohe' });
+    sm.setActive(true);
+
+    const angleZero = -Math.PI / 2 + 2 * ((Math.PI * 2) / 3);
+    sm.processSnapshot(
+      makeSnapshot({
+        pressed: ['RT'],
+        leftStickX: Math.cos(angleZero),
+        leftStickY: Math.sin(angleZero),
+        timestamp: 200,
+      }),
+    );
+    const step1 = sm.processSnapshot(
+      makeSnapshot({
+        pressed: ['RT', 'A'],
+        leftStickX: Math.cos(angleZero),
+        leftStickY: Math.sin(angleZero),
+        timestamp: 220,
+      }),
+    );
+    expect(step1.some((e) => e.type === 'emit_ascii')).toBe(false);
+    expect(sm.getViewState().step).toBe('final');
+
+    const angleAng = -Math.PI / 2 + 4 * ((Math.PI * 2) / 8);
+    sm.processSnapshot(
+      makeSnapshot({
+        pressed: ['RB'],
+        leftStickX: Math.cos(angleAng),
+        leftStickY: Math.sin(angleAng),
+        timestamp: 260,
+      }),
+    );
+    const step2 = sm.processSnapshot(
+      makeSnapshot({
+        pressed: ['RB', 'A'],
+        leftStickX: Math.cos(angleAng),
+        leftStickY: Math.sin(angleAng),
+        timestamp: 280,
+      }),
+    );
+    expect(step2).toContainEqual({ type: 'emit_ascii', text: 'ah' });
+    expect(sm.getViewState().step).toBe('initial');
+  });
+
+  it('hides illegal finals and refuses selecting hidden slots while keeping fixed angles', () => {
+    const sm = new ControllerInputStateMachine({ ...DEFAULT_APP_CONFIG, schemeId: 'xiaohe' });
+    sm.setActive(true);
+
+    const angleF = -Math.PI / 2 + 3 * ((Math.PI * 2) / 8);
+    sm.processSnapshot(
+      makeSnapshot({ pressed: ['LB', 'A'], leftStickX: Math.cos(angleF), leftStickY: Math.sin(angleF), timestamp: 300 }),
+    );
+    expect(sm.getViewState().pendingInitial).toBe('f');
+
+    const { sectors } = sm.getSectorsForTrigger('LB');
+    expect(sectors[0].visible).toBe(true);
+    expect(sectors[2].visible).toBe(false);
+    expect(sectors[3].visible).toBe(false);
+
+    const angleI = -Math.PI / 2 + 3 * ((Math.PI * 2) / 7);
+    expect(pickSectorSlot(Math.cos(angleI), Math.sin(angleI), 0.3, sectors)).toBeNull();
+  });
+
+  it('maps D-Pad directly to ArrowUp/Down/Left/Right by default and honors custom overrides', () => {
+    const sm = new ControllerInputStateMachine({ ...DEFAULT_APP_CONFIG });
+    sm.setActive(true);
+
+    const up = sm.processSnapshot(makeSnapshot({ pressed: ['DPAD_UP'], timestamp: 500 }));
+    const down = sm.processSnapshot(makeSnapshot({ pressed: ['DPAD_DOWN'], timestamp: 520 }));
+    const left = sm.processSnapshot(makeSnapshot({ pressed: ['DPAD_LEFT'], timestamp: 540 }));
+    const right = sm.processSnapshot(makeSnapshot({ pressed: ['DPAD_RIGHT'], timestamp: 560 }));
+
+    expect(up).toContainEqual({ type: 'emit_key', spec: { key: 'ArrowUp' } });
+    expect(down).toContainEqual({ type: 'emit_key', spec: { key: 'ArrowDown' } });
+    expect(left).toContainEqual({ type: 'emit_key', spec: { key: 'ArrowLeft' } });
+    expect(right).toContainEqual({ type: 'emit_key', spec: { key: 'ArrowRight' } });
+
+    sm.updateConfig({
+      ...DEFAULT_APP_CONFIG,
+      imeKeys: {
+        ...DEFAULT_APP_CONFIG.imeKeys,
+        dpad_up: { key: 'PageUp' },
+      },
+    });
+    sm.processSnapshot(makeSnapshot({ pressed: [], timestamp: 580 }));
+    const customUp = sm.processSnapshot(makeSnapshot({ pressed: ['DPAD_UP'], timestamp: 600 }));
+    expect(customUp).toContainEqual({ type: 'emit_key', spec: { key: 'PageUp' } });
+  });
+
+  it('switches automatically between PlayStation and Xbox themes based on controller kind', () => {
+    const sm = new ControllerInputStateMachine({ ...DEFAULT_APP_CONFIG, themePreference: 'auto' });
+    sm.processSnapshot(makeSnapshot({ kind: 'dualsense', timestamp: 400 }));
+    expect(sm.getViewState().activeTheme).toBe('playstation');
+
+    sm.processSnapshot(makeSnapshot({ kind: 'xbox', timestamp: 420 }));
+    expect(sm.getViewState().activeTheme).toBe('xbox');
+  });
+});
