@@ -192,6 +192,66 @@ body.overlay-body {
   color: #e6f9e6;
 }
 
+.uipi-warning-pill {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 396px;
+  height: 26px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(34, 24, 12, 0.94);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(16px);
+  white-space: nowrap;
+}
+
+.uipi-warning-pill.theme-ps {
+  border-radius: 999px;
+}
+
+.uipi-warning-pill.theme-xbox {
+  border-radius: 6px;
+}
+
+.uipi-warning-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fbbf24;
+  flex-shrink: 0;
+}
+
+.uipi-warning-text {
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.uipi-warning-btn {
+  height: 18px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.24);
+  color: #fde68a;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.uipi-warning-btn:hover {
+  background: rgba(251, 191, 36, 0.36);
+}
+
 .wheel-only-stage {
   display: flex;
   align-items: center;

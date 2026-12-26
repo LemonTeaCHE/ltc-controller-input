@@ -93,6 +93,7 @@ export interface AppInfo {
   name: string;
   version: string;
   distribution: AppDistributionKind;
+  isElevated?: boolean;
   platform: string;
   arch: string;
   electronVersion: string;
@@ -101,6 +102,12 @@ export interface AppInfo {
   repoUrl: string;
   releasesUrl: string;
   license: string;
+}
+
+export interface UipiBlockStatus {
+  blocked: boolean;
+  selfElevated: boolean;
+  targetProcessName: string | null;
 }
 
 export type WheelTrigger = 'LB' | 'LT' | 'RB' | 'RT';
@@ -263,6 +270,7 @@ export interface OverlayViewState {
   focusShieldActive?: boolean;
   effectiveInterceptionLayer?: ActiveInterceptionLayer;
   interceptionStatus?: InterceptionStatus;
+  uipiStatus?: UipiBlockStatus;
 }
 
 export interface CaretAnchor {

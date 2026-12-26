@@ -29,7 +29,16 @@ import {
   isInvalidHandle,
   resolveEffectiveInterceptionLayer,
 } from '../src/main/gamepadInterceptor';
-import { isGamepadVirtualKey, Win32InputBridge } from '../src/main/win32Input';
+import {
+  buildAdminRelaunchArgs,
+  isGamepadVirtualKey,
+  isUipiBlockedByPrivilege,
+  SECURITY_MANDATORY_HIGH_RID,
+  SECURITY_MANDATORY_LOW_RID,
+  SECURITY_MANDATORY_MEDIUM_RID,
+  SECURITY_MANDATORY_SYSTEM_RID,
+  Win32InputBridge,
+} from '../src/main/win32Input';
 import {
   compareSemver,
   detectDistribution,
@@ -510,5 +519,135 @@ describe('DriverSetupService one-click silent installer', () => {
 
     const parsed = parseSetupResultText('EXIT_VIGEM=0\r\nEXIT_HIDHIDE=3010\r\nREBOOT_NEEDED=1\r\n');
     expect(parsed).toEqual({ vigemExit: 0, hidHideExit: 3010, rebootNeeded: true });
+  });
+});
+describe('UIPI elevation detection and admin relaunch helpers', () => {
+  it('determines UIPI blocking accurately across integrity levels and ACCESS_DENIED fallbacks', () => {
+    // Medium -> High (e.g. normal app -> elevated Listary): blocked
+    expect(
+      isUipiBlockedByPrivilege({
+        selfElevated: false,
+        selfIntegrityRid: SECURITY_MANDATORY_MEDIUM_RID,
+        targetElevated: true,
+        targetIntegrityRid: SECURITY_MANDATORY_HIGH_RID,
+        accessDenied: false,
+      }),
+    ).toBe(true);
+
+    // Medium -> Medium: allowed
+    expect(
+      isUipiBlockedByPrivilege({
+        selfElevated: false,
+        selfIntegrityRid: SECURITY_MANDATORY_MEDIUM_RID,
+        targetElevated: false,
+        targetIntegrityRid: SECURITY_MANDATORY_MEDIUM_RID,
+        accessDenied: false,
+      }),
+    ).toBe(false);
+
+    // Medium -> Low (AppContainer / sandboxed): allowed
+    expect(
+      isUipiBlockedByPrivilege({
+        selfElevated: false,
+        selfIntegrityRid: SECURITY_MANDATORY_MEDIUM_RID,
+        targetElevated: false,
+        targetIntegrityRid: SECURITY_MANDATORY_LOW_RID,
+        accessDenied: false,
+      }),
+    ).toBe(false);
+
+    // High -> High (both admin): allowed
+    expect(
+      isUipiBlockedByPrivilege({
+        selfElevated: true,
+        selfIntegrityRid: SECURITY_MANDATORY_HIGH_RID,
+        targetElevated: true,
+        targetIntegrityRid: SECURITY_MANDATORY_HIGH_RID,
+        accessDenied: false,
+      }),
+    ).toBe(false);
+
+    // High -> System: blocked
+    expect(
+      isUipiBlockedByPrivilege({
+        selfElevated: true,
+        selfIntegrityRid: SECURITY_MANDATORY_HIGH_RID,
+        targetElevated: true,
+        targetIntegrityRid: SECURITY_MANDATORY_SYSTEM_RID,
+        accessDenied: false,
+      }),
+    ).toBe(true);
+
+    // Medium -> ERROR_ACCESS_DENIED on OpenProcess/OpenProcessToken: blocked
+    expect(
+      isUipiBlockedByPrivilege({
+        selfElevated: false,
+        selfIntegrityRid: SECURITY_MANDATORY_MEDIUM_RID,
+        targetElevated: null,
+        targetIntegrityRid: null,
+        accessDenied: true,
+      }),
+    ).toBe(true);
+  });
+
+  it('builds proper admin relaunch targets for portable, installed, and dev builds', () => {
+    expect(
+      buildAdminRelaunchArgs({
+        isPackaged: true,
+        execPath: 'C:\\Users\\demo\\AppData\\Local\\Temp\\ns123\\LTC Controller Input.exe',
+        argv: ['LTC Controller Input.exe'],
+        env: {
+          PORTABLE_EXECUTABLE_FILE: 'D:\\Tools\\LTC-Controller-Input-0.2.0-Portable.exe',
+          PORTABLE_EXECUTABLE_DIR: 'D:\\Tools',
+        },
+        cwd: 'C:\\Temp',
+      }),
+    ).toEqual({
+      file: 'D:\\Tools\\LTC-Controller-Input-0.2.0-Portable.exe',
+      parameters: '',
+      directory: 'D:\\Tools',
+    });
+
+    expect(
+      buildAdminRelaunchArgs({
+        isPackaged: true,
+        execPath: 'C:\\Program Files\\LTC Controller Input\\LTC Controller Input.exe',
+        argv: ['LTC Controller Input.exe'],
+        env: {},
+        cwd: 'C:\\Program Files\\LTC Controller Input',
+      }),
+    ).toEqual({
+      file: 'C:\\Program Files\\LTC Controller Input\\LTC Controller Input.exe',
+      parameters: '',
+      directory: 'C:\\Program Files\\LTC Controller Input',
+    });
+
+    expect(
+      buildAdminRelaunchArgs({
+        isPackaged: false,
+        execPath: 'D:\\Projects\\app\\node_modules\\electron\\dist\\electron.exe',
+        argv: ['electron.exe', 'D:\\My Projects\\app', '--flag'],
+        env: {},
+        cwd: 'D:\\My Projects\\app',
+      }),
+    ).toEqual({
+      file: 'D:\\Projects\\app\\node_modules\\electron\\dist\\electron.exe',
+      parameters: '"D:\\My Projects\\app" --flag',
+      directory: 'D:\\My Projects\\app',
+    });
+  });
+
+  it('inspects self elevation and foreground UIPI status on Windows cleanly', () => {
+    if (process.platform !== 'win32') return;
+    const bridge = new Win32InputBridge();
+    try {
+      expect(typeof bridge.isCurrentProcessElevated()).toBe('boolean');
+      const fg = bridge.getForegroundWindow();
+      const status = bridge.inspectWindowUipiBlock(fg);
+      expect(typeof status.blocked).toBe('boolean');
+      expect(typeof status.selfElevated).toBe('boolean');
+    } finally {
+      bridge.dispose();
+    }
   });
 });

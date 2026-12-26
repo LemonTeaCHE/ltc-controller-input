@@ -53,6 +53,8 @@ export const OverlayView: React.FC = () => {
 
   const isFocusShield = Boolean(state.focusShieldActive);
   const showBufferBar = isFocusShield && (bufferText.length > 0 || isComposing);
+  const uipiBlocked = Boolean(state.uipiStatus?.blocked);
+  const uipiTargetName = state.uipiStatus?.targetProcessName ?? null;
   const isPS = state.activeTheme === 'playstation';
   const themeClass = isPS ? 'theme-ps' : 'theme-xbox';
   const sendButtonHint = isPS ? 'Options' : 'Menu';
@@ -120,6 +122,28 @@ export const OverlayView: React.FC = () => {
           </div>
         )}
         <RadialWheel state={state} />
+        {uipiBlocked && (
+          <div className={`uipi-warning-pill ${themeClass}`} role="alert">
+            <span className="uipi-warning-dot" aria-hidden="true" />
+            <span className="uipi-warning-text">
+              {uipiTargetName
+                ? `${uipiTargetName} 为管理员窗口，输入被拦截 · 请以管理员重启`
+                : '当前前台窗口权限更高，输入被拦截 · 请以管理员重启'}
+            </span>
+            {isFocusShield && (
+              <button
+                type="button"
+                tabIndex={-1}
+                className="uipi-warning-btn"
+                onClick={() => {
+                  void window.ltcApi.relaunchAsAdmin();
+                }}
+              >
+                提权重启
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

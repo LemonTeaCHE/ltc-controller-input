@@ -23,7 +23,7 @@ import {
   GITHUB_REPO_URL,
   UpdateService,
 } from './updateService';
-import { buildFallbackAnchor, Win32InputBridge } from './win32Input';
+import { buildAdminRelaunchArgs, buildFallbackAnchor, Win32InputBridge } from './win32Input';
 import { ControllerInputStateMachine, MachineEffect } from '../shared/inputStateMachine';
 import { validateCustomSchemeJson } from '../shared/shuangpinSchemes';
 import {
@@ -34,6 +34,7 @@ import {
   DriverSetupState,
   InterceptionStatus,
   OverlayViewState,
+  UipiBlockStatus,
   UpdateState,
   WheelTrigger,
 } from '../shared/types';
@@ -60,6 +61,11 @@ let lastBroadcastHash = '';
 
 let focusShieldActive = false;
 let focusShieldTargetHwnd: bigint = 0n;
+let currentUipiStatus: UipiBlockStatus = {
+  blocked: false,
+  selfElevated: false,
+  targetProcessName: null,
+};
 let lastDriverSetupAttemptAt = 0;
 let pollingPaused = false;
 
@@ -306,11 +312,14 @@ function executeEffects(effects: MachineEffect[]): void {
           const useFocusShield = status.effectiveLayer === 'focus_shield';
 
           if (overlayWindow && !overlayWindow.isDestroyed()) {
+            const fg = win32Input.getForegroundWindow();
+            const overlayHwnd = win32Input.readNativeHwnd(overlayWindow.getNativeWindowHandle());
+            const targetHwnd = fg !== 0n && fg !== overlayHwnd ? fg : 0n;
+            currentUipiStatus = win32Input.inspectWindowUipiBlock(targetHwnd);
+
             if (useFocusShield) {
-              const fg = win32Input.getForegroundWindow();
-              const overlayHwnd = win32Input.readNativeHwnd(overlayWindow.getNativeWindowHandle());
-              if (fg !== 0n && fg !== overlayHwnd) {
-                focusShieldTargetHwnd = fg;
+              if (targetHwnd !== 0n) {
+                focusShieldTargetHwnd = targetHwnd;
               }
               focusShieldActive = true;
               positionOverlayNearCaretOrFallback(OVERLAY_HEIGHT_FOCUS_SHIELD);
@@ -337,6 +346,11 @@ function executeEffects(effects: MachineEffect[]): void {
             }
           }
         } else {
+          currentUipiStatus = {
+            blocked: false,
+            selfElevated: win32Input.isCurrentProcessElevated(),
+            targetProcessName: null,
+          };
           win32Input.setGamepadVkBlockEnabled(false);
           gamepadInterceptor.setMuted(false);
 
@@ -370,6 +384,7 @@ function buildViewStateWithInterception(): OverlayViewState {
     focusShieldActive,
     effectiveInterceptionLayer: interceptionStatus.effectiveLayer,
     interceptionStatus,
+    uipiStatus: currentUipiStatus,
   };
 }
 
@@ -398,6 +413,9 @@ function broadcastState(force = false): void {
     vk: state.interceptionStatus?.vkHookActive,
     vr: state.interceptionStatus?.drivers.physicalStackAttached,
     vp: state.interceptionStatus?.drivers.virtualPluggedIn,
+    ub: state.uipiStatus?.blocked,
+    up: state.uipiStatus?.targetProcessName,
+    se: state.uipiStatus?.selfElevated,
     pb: dashboardVisible ? state.pressedButtons : undefined,
     lt: dashboardVisible ? Math.round(state.leftTrigger * 20) : undefined,
     rt: dashboardVisible ? Math.round(state.rightTrigger * 20) : undefined,
@@ -511,10 +529,33 @@ function broadcastDriverSetupState(state: DriverSetupState): void {
   }
 }
 
+function relaunchAppAsAdministrator(): { ok: boolean; alreadyElevated?: boolean; error?: string } {
+  if (win32Input.isCurrentProcessElevated()) {
+    return { ok: true, alreadyElevated: true };
+  }
+  const relaunch = buildAdminRelaunchArgs({
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    argv: process.argv,
+    env: process.env,
+    cwd: process.cwd(),
+  });
+  app.releaseSingleInstanceLock();
+  const res = win32Input.relaunchAsAdministrator(relaunch);
+  if (res.ok) {
+    isQuitting = true;
+    app.quit();
+    return { ok: true };
+  }
+  app.requestSingleInstanceLock();
+  return res;
+}
+
 function rebuildTrayMenu(): void {
   if (!tray) return;
   const active = stateMachine.isActive();
   const config = configStore.get();
+  const isElevated = win32Input.isCurrentProcessElevated();
   const updateState = updateService?.getState();
   const hasNewVersion =
     updateState &&
@@ -578,6 +619,17 @@ function rebuildTrayMenu(): void {
       click: (item) =>
         updateAppConfig({ interceptionMode: item.checked ? 'auto' : 'direct_only' }),
     },
+    isElevated
+      ? {
+          label: '已以管理员身份运行（支持管理员窗口输入）',
+          enabled: false,
+        }
+      : {
+          label: '以管理员身份重启（支持管理员窗口输入）',
+          click: () => {
+            relaunchAppAsAdministrator();
+          },
+        },
     { type: 'separator' },
     {
       label: '退出 LTC 控制器输入法',
@@ -818,7 +870,12 @@ function registerIpcHandlers(): void {
     openDashboardOnTab();
   });
 
-  ipcMain.handle('app:getInfo', () => updateService.getAppInfo());
+  ipcMain.handle('app:getInfo', () => ({
+    ...updateService.getAppInfo(),
+    isElevated: win32Input.isCurrentProcessElevated(),
+  }));
+
+  ipcMain.handle('app:relaunchAsAdmin', () => relaunchAppAsAdministrator());
 
   ipcMain.handle('update:getState', () => updateService.getState());
 
@@ -873,6 +930,11 @@ if (!gotLock) {
   app.whenReady().then(() => {
     configStore = new ConfigStore();
     win32Input = new Win32InputBridge();
+    currentUipiStatus = {
+      blocked: false,
+      selfElevated: win32Input.isCurrentProcessElevated(),
+      targetProcessName: null,
+    };
     controllerService = new ControllerService();
     gamepadInterceptor = new GamepadInterceptor();
     const electronFetch = (url: string, init?: RequestInit) => net.fetch(url, init);

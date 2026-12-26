@@ -31,6 +31,7 @@ export interface ElectronApi {
   cancelFocusShield: () => Promise<void>;
   onFocusShieldFocus: (listener: () => void) => () => void;
   getAppInfo: () => Promise<AppInfo>;
+  relaunchAsAdmin: () => Promise<{ ok: boolean; alreadyElevated?: boolean; error?: string }>;
   getUpdateState: () => Promise<UpdateState>;
   onUpdateState: (listener: (state: UpdateState) => void) => () => void;
   checkForUpdates: () => Promise<UpdateState>;
@@ -91,6 +92,7 @@ const api: ElectronApi = {
     return () => ipcRenderer.removeListener('focus-shield:focus', handler);
   },
   getAppInfo: () => ipcRenderer.invoke('app:getInfo'),
+  relaunchAsAdmin: () => ipcRenderer.invoke('app:relaunchAsAdmin'),
   getUpdateState: () => ipcRenderer.invoke('update:getState'),
   onUpdateState: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, state: UpdateState) => {

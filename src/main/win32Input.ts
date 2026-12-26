@@ -1,5 +1,6 @@
+import path from 'path';
 import koffi from 'koffi';
-import { CaretAnchor, KeyStrokeSpec } from '../shared/types';
+import { CaretAnchor, KeyStrokeSpec, UipiBlockStatus } from '../shared/types';
 
 const INPUT_KEYBOARD = 1;
 const KEYEVENTF_EXTENDEDKEY = 0x0001;
@@ -19,10 +20,22 @@ const SWP_NOZORDER = 0x0004;
 const SWP_NOACTIVATE = 0x0010;
 const SWP_FRAMECHANGED = 0x0020;
 
+const SW_SHOWNORMAL = 1;
 const SW_SHOW = 5;
 const SW_RESTORE = 9;
 const ASFW_ANY = 0xffffffff;
 const VK_UNASSIGNED_WAKE = 0xe8;
+
+const ERROR_ACCESS_DENIED = 5;
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const TOKEN_QUERY = 0x0008;
+const TOKEN_ELEVATION_CLASS = 20;
+const TOKEN_INTEGRITY_LEVEL_CLASS = 25;
+
+export const SECURITY_MANDATORY_LOW_RID = 0x1000;
+export const SECURITY_MANDATORY_MEDIUM_RID = 0x2000;
+export const SECURITY_MANDATORY_HIGH_RID = 0x3000;
+export const SECURITY_MANDATORY_SYSTEM_RID = 0x4000;
 
 export const VK_GAMEPAD_MIN = 0xc3; // VK_GAMEPAD_A
 export const VK_GAMEPAD_MAX = 0xda; // VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT
@@ -74,6 +87,45 @@ interface Win32User32 {
 
 interface Win32Kernel32 {
   GetCurrentThreadId: () => number;
+  GetCurrentProcess: () => number | bigint;
+  GetCurrentProcessId: () => number;
+  OpenProcess: (dwDesiredAccess: number, bInheritHandle: number, dwProcessId: number) => number | bigint;
+  CloseHandle: (hObject: number | bigint) => number;
+  GetLastError: () => number;
+  QueryFullProcessImageNameW: (
+    hProcess: number | bigint,
+    dwFlags: number,
+    lpExeName: Buffer,
+    lpdwSize: [number],
+  ) => number;
+}
+
+interface Win32Advapi32 {
+  OpenProcessToken: (
+    processHandle: number | bigint,
+    desiredAccess: number,
+    tokenHandleOut: [number | bigint],
+  ) => number;
+  GetTokenInformation: (
+    tokenHandle: number | bigint,
+    tokenInformationClass: number,
+    tokenInformation: Buffer,
+    tokenInformationLength: number,
+    returnLengthOut: [number],
+  ) => number;
+  GetSidSubAuthorityCount: (pSid: unknown) => unknown;
+  GetSidSubAuthority: (pSid: unknown, nSubAuthority: number) => unknown;
+}
+
+interface Win32Shell32 {
+  ShellExecuteW: (
+    hwnd: number | bigint,
+    lpOperation: string | null,
+    lpFile: string,
+    lpParameters: string | null,
+    lpDirectory: string | null,
+    nShowCmd: number,
+  ) => number | bigint;
 }
 
 const VK_MAP: Record<string, { vk: number; extended?: boolean; shift?: boolean }> = {
@@ -116,22 +168,91 @@ for (let d = 48; d <= 57; d++) {
   VK_MAP[String.fromCharCode(d)] = { vk: d };
 }
 
+let cachedLowLevelKeyboardProcProto: koffi.IKoffiCType | null = null;
+
+function getLowLevelKeyboardProcProto(): koffi.IKoffiCType {
+  if (!cachedLowLevelKeyboardProcProto) {
+    cachedLowLevelKeyboardProcProto = koffi.proto(
+      'intptr __stdcall LowLevelKeyboardProc(int32 nCode, uintptr wParam, void *lParam)',
+    );
+  }
+  return cachedLowLevelKeyboardProcProto;
+}
+
+export function isUipiBlockedByPrivilege(params: {
+  selfElevated: boolean;
+  selfIntegrityRid: number | null;
+  targetElevated: boolean | null;
+  targetIntegrityRid: number | null;
+  accessDenied: boolean;
+}): boolean {
+  if (params.targetIntegrityRid !== null && params.selfIntegrityRid !== null) {
+    return params.targetIntegrityRid > params.selfIntegrityRid;
+  }
+  if (params.targetElevated !== null) {
+    return params.targetElevated && !params.selfElevated;
+  }
+  if (params.accessDenied) {
+    if (!params.selfElevated) return true;
+    return (
+      params.selfIntegrityRid !== null &&
+      params.selfIntegrityRid < SECURITY_MANDATORY_SYSTEM_RID
+    );
+  }
+  return false;
+}
+
+function quoteWinArg(arg: string): string {
+  if (arg.length === 0) return '""';
+  if (!/[\s"]/.test(arg)) return arg;
+  return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+}
+
+export function buildAdminRelaunchArgs(params: {
+  isPackaged: boolean;
+  execPath: string;
+  argv: string[];
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+}): { file: string; parameters: string; directory: string } {
+  const portableExe = params.env.PORTABLE_EXECUTABLE_FILE?.trim();
+  if (params.isPackaged && portableExe) {
+    return {
+      file: portableExe,
+      parameters: '',
+      directory: params.env.PORTABLE_EXECUTABLE_DIR?.trim() || path.dirname(portableExe),
+    };
+  }
+  if (params.isPackaged) {
+    return {
+      file: params.execPath,
+      parameters: '',
+      directory: path.dirname(params.execPath),
+    };
+  }
+  return {
+    file: params.execPath,
+    parameters: params.argv.slice(1).map(quoteWinArg).join(' '),
+    directory: params.cwd,
+  };
+}
 export class Win32InputBridge {
   private user32: Win32User32 | null = null;
   private kernel32: Win32Kernel32 | null = null;
+  private advapi32: Win32Advapi32 | null = null;
+  private shell32: Win32Shell32 | null = null;
   private isX64 = process.arch === 'x64' || process.arch === 'arm64';
   private kbdHookProto: koffi.IKoffiCType | null = null;
   private kbdHookCallback: koffi.IKoffiRegisteredCallback | null = null;
   private kbdHookHandle: bigint = 0n;
+  private cachedSelfToken: { elevated: boolean; integrityRid: number | null } | null = null;
 
   constructor() {
     if (process.platform === 'win32') {
       try {
         const lib = koffi.load('user32.dll');
         const k32 = koffi.load('kernel32.dll');
-        this.kbdHookProto = koffi.proto(
-          'intptr __stdcall LowLevelKeyboardProc(int32 nCode, uintptr wParam, void *lParam)',
-        );
+        this.kbdHookProto = getLowLevelKeyboardProcProto();
         this.user32 = {
           SendInput: lib.func('uint32 SendInput(uint32 cInputs, uint8 *pInputs, int32 cbSize)'),
           MapVirtualKeyW: lib.func('uint32 MapVirtualKeyW(uint32 uCode, uint32 uMapType)'),
@@ -166,7 +287,40 @@ export class Win32InputBridge {
         };
         this.kernel32 = {
           GetCurrentThreadId: k32.func('uint32 GetCurrentThreadId()'),
+          GetCurrentProcess: k32.func('uintptr GetCurrentProcess()'),
+          GetCurrentProcessId: k32.func('uint32 GetCurrentProcessId()'),
+          OpenProcess: k32.func('uintptr OpenProcess(uint32 dwDesiredAccess, int32 bInheritHandle, uint32 dwProcessId)'),
+          CloseHandle: k32.func('int32 CloseHandle(uintptr hObject)'),
+          GetLastError: k32.func('uint32 GetLastError()'),
+          QueryFullProcessImageNameW: k32.func(
+            'int32 QueryFullProcessImageNameW(uintptr hProcess, uint32 dwFlags, uint16 *lpExeName, _Inout_ uint32 *lpdwSize)',
+          ),
         };
+        try {
+          const adv = koffi.load('advapi32.dll');
+          this.advapi32 = {
+            OpenProcessToken: adv.func(
+              'int32 OpenProcessToken(uintptr ProcessHandle, uint32 DesiredAccess, _Out_ uintptr *TokenHandle)',
+            ),
+            GetTokenInformation: adv.func(
+              'int32 GetTokenInformation(uintptr TokenHandle, uint32 TokenInformationClass, uint8 *TokenInformation, uint32 TokenInformationLength, _Out_ uint32 *ReturnLength)',
+            ),
+            GetSidSubAuthorityCount: adv.func('uint8 *GetSidSubAuthorityCount(void *pSid)'),
+            GetSidSubAuthority: adv.func('uint32 *GetSidSubAuthority(void *pSid, uint32 nSubAuthority)'),
+          };
+        } catch (err) {
+          console.warn('[Win32InputBridge] Failed to load advapi32.dll:', err);
+        }
+        try {
+          const sh32 = koffi.load('shell32.dll');
+          this.shell32 = {
+            ShellExecuteW: sh32.func(
+              'intptr ShellExecuteW(uintptr hwnd, str16 lpOperation, str16 lpFile, str16 lpParameters, str16 lpDirectory, int32 nShowCmd)',
+            ),
+          };
+        } catch (err) {
+          console.warn('[Win32InputBridge] Failed to load shell32.dll:', err);
+        }
       } catch (err) {
         console.error('[Win32InputBridge] Failed to load user32.dll:', err);
       }
@@ -454,6 +608,213 @@ export class Win32InputBridge {
       console.warn('[Win32InputBridge] Failed to install WH_KEYBOARD_LL hook:', err);
       this.kbdHookHandle = 0n;
       return false;
+    }
+  }
+
+  private readProcessTokenPrivilege(
+    processHandle: number | bigint,
+  ): { elevated: boolean | null; integrityRid: number | null; accessDenied: boolean } {
+    if (!this.advapi32 || !this.kernel32) {
+      return { elevated: null, integrityRid: null, accessDenied: false };
+    }
+    const tokenOut: [number | bigint] = [0n];
+    const ok = this.advapi32.OpenProcessToken(processHandle, TOKEN_QUERY, tokenOut);
+    if (!ok) {
+      const err = this.kernel32.GetLastError();
+      return {
+        elevated: null,
+        integrityRid: null,
+        accessDenied: err === ERROR_ACCESS_DENIED,
+      };
+    }
+
+    const tokenHandle = BigInt(tokenOut[0]);
+    try {
+      const retLen: [number] = [0];
+      let elevated: boolean | null = null;
+      const elevBuf = Buffer.alloc(4);
+      if (
+        this.advapi32.GetTokenInformation(
+          tokenHandle,
+          TOKEN_ELEVATION_CLASS,
+          elevBuf,
+          4,
+          retLen,
+        ) !== 0
+      ) {
+        elevated = elevBuf.readUInt32LE(0) !== 0;
+      }
+
+      let integrityRid: number | null = null;
+      const ilBuf = Buffer.alloc(256);
+      if (
+        this.advapi32.GetTokenInformation(
+          tokenHandle,
+          TOKEN_INTEGRITY_LEVEL_CLASS,
+          ilBuf,
+          ilBuf.length,
+          retLen,
+        ) !== 0
+      ) {
+        const sidPtr = koffi.decode(ilBuf, 'void *');
+        if (sidPtr) {
+          const countPtr = this.advapi32.GetSidSubAuthorityCount(sidPtr);
+          const subCount = countPtr ? (koffi.decode(countPtr, 'uint8') as number) : 0;
+          if (subCount > 0) {
+            const ridPtr = this.advapi32.GetSidSubAuthority(sidPtr, subCount - 1);
+            if (ridPtr) {
+              integrityRid = koffi.decode(ridPtr, 'uint32') as number;
+            }
+          }
+        }
+      }
+
+      return { elevated, integrityRid, accessDenied: false };
+    } catch {
+      return { elevated: null, integrityRid: null, accessDenied: false };
+    } finally {
+      if (tokenHandle !== 0n) {
+        this.kernel32.CloseHandle(tokenHandle);
+      }
+    }
+  }
+
+  private getSelfTokenPrivilege(): { elevated: boolean; integrityRid: number | null } {
+    if (this.cachedSelfToken) return this.cachedSelfToken;
+    if (!this.kernel32 || !this.advapi32) {
+      this.cachedSelfToken = { elevated: false, integrityRid: null };
+      return this.cachedSelfToken;
+    }
+    const selfInfo = this.readProcessTokenPrivilege(this.kernel32.GetCurrentProcess());
+    this.cachedSelfToken = {
+      elevated:
+        selfInfo.elevated ??
+        (selfInfo.integrityRid !== null && selfInfo.integrityRid >= SECURITY_MANDATORY_HIGH_RID),
+      integrityRid: selfInfo.integrityRid,
+    };
+    return this.cachedSelfToken;
+  }
+
+  public isCurrentProcessElevated(): boolean {
+    if (process.platform !== 'win32') return false;
+    return this.getSelfTokenPrivilege().elevated;
+  }
+
+  private queryProcessBasename(hProc: bigint): string | null {
+    if (!this.kernel32 || hProc === 0n) return null;
+    try {
+      const charCap = 512;
+      const buf = Buffer.alloc(charCap * 2);
+      const sizeOut: [number] = [charCap];
+      if (this.kernel32.QueryFullProcessImageNameW(hProc, 0, buf, sizeOut) === 0 || sizeOut[0] <= 0) {
+        return null;
+      }
+      const fullPath = buf.subarray(0, sizeOut[0] * 2).toString('utf16le');
+      const base = path.win32.basename(fullPath).trim();
+      return base.length > 0 ? base : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public inspectWindowUipiBlock(targetHwnd: bigint): UipiBlockStatus {
+    const self = this.getSelfTokenPrivilege();
+    if (!this.user32 || !this.kernel32 || targetHwnd === 0n) {
+      return {
+        blocked: false,
+        selfElevated: self.elevated,
+        targetProcessName: null,
+      };
+    }
+
+    try {
+      const pidBuf = Buffer.alloc(4);
+      this.user32.GetWindowThreadProcessId(targetHwnd, pidBuf);
+      const targetPid = pidBuf.readUInt32LE(0);
+      if (targetPid === 0 || targetPid === this.kernel32.GetCurrentProcessId()) {
+        return {
+          blocked: false,
+          selfElevated: self.elevated,
+          targetProcessName: null,
+        };
+      }
+
+      const hProcRaw = this.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, targetPid);
+      const hProc = hProcRaw ? BigInt(hProcRaw) : 0n;
+      if (hProc === 0n) {
+        const openErr = this.kernel32.GetLastError();
+        const blocked = isUipiBlockedByPrivilege({
+          selfElevated: self.elevated,
+          selfIntegrityRid: self.integrityRid,
+          targetElevated: null,
+          targetIntegrityRid: null,
+          accessDenied: openErr === ERROR_ACCESS_DENIED,
+        });
+        return {
+          blocked,
+          selfElevated: self.elevated,
+          targetProcessName: null,
+        };
+      }
+
+      try {
+        const targetToken = this.readProcessTokenPrivilege(hProc);
+        const targetProcessName = this.queryProcessBasename(hProc);
+        const blocked = isUipiBlockedByPrivilege({
+          selfElevated: self.elevated,
+          selfIntegrityRid: self.integrityRid,
+          targetElevated: targetToken.elevated,
+          targetIntegrityRid: targetToken.integrityRid,
+          accessDenied: targetToken.accessDenied,
+        });
+        return {
+          blocked,
+          selfElevated: self.elevated,
+          targetProcessName,
+        };
+      } finally {
+        this.kernel32.CloseHandle(hProc);
+      }
+    } catch {
+      return {
+        blocked: false,
+        selfElevated: self.elevated,
+        targetProcessName: null,
+      };
+    }
+  }
+
+  public relaunchAsAdministrator(params: {
+    file: string;
+    parameters: string;
+    directory: string;
+  }): { ok: boolean; error?: string } {
+    if (!this.shell32 || process.platform !== 'win32') {
+      return { ok: false, error: '当前环境不支持管理员提权启动' };
+    }
+    try {
+      const result = Number(
+        this.shell32.ShellExecuteW(
+          0n,
+          'runas',
+          params.file,
+          params.parameters.length > 0 ? params.parameters : null,
+          params.directory.length > 0 ? params.directory : null,
+          SW_SHOWNORMAL,
+        ),
+      );
+      if (result > 32) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error: result === 5 ? '已取消管理员授权或系统拒绝提权' : `无法以管理员身份重启 (错误码 ${result})`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: `以管理员身份重启失败: ${(err as Error).message}`,
+      };
     }
   }
 
