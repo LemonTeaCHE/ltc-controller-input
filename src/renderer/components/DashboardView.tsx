@@ -187,7 +187,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const handleCopyDiagnosticInfo = async () => {
     const lines = [
-      `App: ${appInfo?.name ?? 'LTC Controller Input'} v${appInfo?.version ?? '0.2.0'} (${appInfo?.distribution ?? 'unknown'})`,
+      `App: ${appInfo?.name ?? 'LTC Controller Input'} v${appInfo?.version ?? '0.3.0'} (${appInfo?.distribution ?? 'unknown'})`,
       `Runtime: Electron ${appInfo?.electronVersion ?? '-'} / Chromium ${appInfo?.chromeVersion ?? '-'} / Node ${appInfo?.nodeVersion ?? '-'}`,
       `OS: ${appInfo?.platform ?? 'win32'} (${appInfo?.arch ?? 'x64'}), Elevated: ${Boolean(appInfo?.isElevated ?? viewState?.uipiStatus?.selfElevated)}`,
       `Controller: ${viewState?.controllerConnected ? `${viewState.controllerName} (${viewState.controllerKind})` : 'disconnected'}`,
@@ -1011,7 +1011,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   <div className="about-hero-meta">
                     <div className="about-title-line">
                       <span className="about-app-name">{appInfo?.name ?? 'LTC Controller Input'}</span>
-                      <span className="key-chip lit">v{appInfo?.version ?? '0.2.0'}</span>
+                      <span className="key-chip lit">v{appInfo?.version ?? '0.3.0'}</span>
                       <span className="key-chip">
                         {appInfo?.distribution === 'portable'
                           ? '便携版'
@@ -1229,7 +1229,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="win11-card">
                 <div className="win11-row">
                   <span className="win11-row-title">当前版本</span>
-                  <span className="win11-row-sub">v{appInfo?.version ?? '0.2.0'}</span>
+                  <span className="win11-row-sub">v{appInfo?.version ?? '0.3.0'}</span>
                 </div>
                 <div className="win11-row">
                   <span className="win11-row-title">运行环境</span>

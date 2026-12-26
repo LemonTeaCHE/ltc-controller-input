@@ -1,6 +1,6 @@
 {
   "name": "ltc-controller-input",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Controller-based Shuangpin/Pinyin radial input helper that drives the user's native Windows IME with PlayStation & Xbox console themes.",
   "main": "dist-electron/main/main.js",
   "scripts": {
