@@ -1,5 +1,6 @@
 import koffi from 'koffi';
 import { ControllerButtonName, ControllerKind, ControllerSnapshot } from '../shared/types';
+import { DEVPKEY_DEVICE_STACK, isInvalidHandle } from './gamepadInterceptor';
 
 const SONY_VID = 0x054c;
 const DS4_V1_PID = 0x05c4;
@@ -8,7 +9,6 @@ const DS4_DONGLE_PID = 0x0ba0;
 const DUALSENSE_PID = 0x0ce6;
 const DUALSENSE_EDGE_PID = 0x0df2;
 
-const INVALID_HANDLE_VALUE = -1n;
 const GENERIC_READ = 0x80000000;
 const GENERIC_WRITE = 0x40000000;
 const FILE_SHARE_READ = 0x00000001;
@@ -104,6 +104,16 @@ interface WinHidApi {
     requiredSizeOut: Buffer | null,
   ) => number;
   SetupDiDestroyDeviceInfoList: (devInfoSet: bigint) => number;
+  CM_Get_Parent?: (pdnDevInst: Buffer, dnDevInst: number, ulFlags: number) => number;
+  CM_Get_Device_IDW?: (dnDevInst: number, buffer: Buffer, bufferLen: number, ulFlags: number) => number;
+  CM_Get_DevNode_PropertyW?: (
+    dnDevInst: number,
+    propertyKey: Buffer,
+    propertyTypeOut: Buffer,
+    propertyBuffer: Buffer,
+    propertyBufferSizeInOut: Buffer,
+    ulFlags: number,
+  ) => number;
   CreateFileW: (
     fileName: Buffer,
     desiredAccess: number,
@@ -261,6 +271,19 @@ export class ControllerService {
         CancelIo: kernel32.func('int32 CancelIo(uintptr hFile)'),
         GetLastError: kernel32.func('uint32 GetLastError()'),
       };
+      try {
+        const cfgmgr32 = koffi.load('cfgmgr32.dll');
+        this.winHid.CM_Get_Parent = cfgmgr32.func(
+          'uint32 CM_Get_Parent(uint8 *pdnDevInst, uint32 dnDevInst, uint32 ulFlags)',
+        );
+        this.winHid.CM_Get_Device_IDW = cfgmgr32.func(
+          'uint32 CM_Get_Device_IDW(uint32 dnDevInst, uint8 *Buffer, uint32 BufferLen, uint32 ulFlags)',
+        );
+        this.winHid.CM_Get_DevNode_PropertyW = cfgmgr32.func(
+          'uint32 CM_Get_DevNode_PropertyW(uint32 dnDevInst, uint8 *PropertyKey, uint8 *PropertyType, uint8 *PropertyBuffer, uint8 *PropertyBufferSize, uint32 ulFlags)',
+        );
+      } catch {
+      }
     } catch (err) {
       console.warn('[ControllerService] WinHID init unavailable:', err);
     }
@@ -372,7 +395,7 @@ export class ControllerService {
     const devInfo = BigInt(
       api.SetupDiGetClassDevsW(hidGuid, null, 0n, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE),
     );
-    if (devInfo === INVALID_HANDLE_VALUE || devInfo === 0n) return;
+    if (isInvalidHandle(devInfo)) return;
 
     try {
       const ifData = Buffer.alloc(32);
@@ -422,7 +445,7 @@ export class ControllerService {
             0n,
           ),
         );
-        if (handle === INVALID_HANDLE_VALUE || handle === 0n) continue;
+        if (isInvalidHandle(handle)) continue;
 
         const attrs = Buffer.alloc(12);
         attrs.writeUInt32LE(12, 0);
@@ -510,9 +533,19 @@ export class ControllerService {
     const devInfo = BigInt(
       api.SetupDiGetClassDevsW(hidGuid, null, 0n, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE),
     );
-    if (devInfo === INVALID_HANDLE_VALUE || devInfo === 0n) return [];
+    if (isInvalidHandle(devInfo)) return [];
 
-    const results: string[] = [];
+    const primaryResults: string[] = [];
+    const fallbackResults: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (target: string[], id: string) => {
+      const key = id.toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        target.push(id);
+      }
+    };
+
     try {
       const ifData = Buffer.alloc(32);
       const reqSizeBuf = Buffer.alloc(4);
@@ -540,15 +573,113 @@ export class ControllerService {
         }
         const instanceId = idBuf.toString('utf16le').split('\0')[0]?.trim() ?? '';
         const upper = instanceId.toUpperCase();
-        // Identify physical XInput gamepads (IG_XX interface) while excluding ViGEmBus virtual devices.
-        if (upper.includes('IG_') && !upper.includes('VIGEM')) {
-          results.push(instanceId);
+        if (!instanceId || upper.includes('VIGEM')) {
+          continue;
+        }
+
+        // Walk up to 2 ancestor levels (e.g. HID\...&IG_00 -> USB\...&IG_00 -> USB\VID_045E&PID_028E\...)
+        // and exclude any device chain backed by ViGEmBus so we never cloak our own virtual controller.
+        const devNodeUsesViGEm = (devInst: number): boolean => {
+          if (!api.CM_Get_DevNode_PropertyW || devInst === 0) return false;
+          const pt = Buffer.alloc(4);
+          const buf = Buffer.alloc(1024);
+          const sz = Buffer.alloc(4);
+          sz.writeUInt32LE(buf.length, 0);
+          if (api.CM_Get_DevNode_PropertyW(devInst, DEVPKEY_DEVICE_STACK, pt, buf, sz, 0) !== 0) {
+            return false;
+          }
+          const raw = buf.subarray(0, sz.readUInt32LE(0)).toString('utf16le').toLowerCase();
+          return raw.includes('vigembus');
+        };
+
+        const addWithSafeAncestors = (target: string[], childId: string) => {
+          const collected: string[] = [childId];
+          let currentInst = devInfoData.readUInt32LE(20);
+          if (devNodeUsesViGEm(currentInst)) return;
+
+          if (api.CM_Get_Parent && api.CM_Get_Device_IDW) {
+            for (let depth = 0; depth < 2 && currentInst !== 0; depth++) {
+              const parentOut = Buffer.alloc(4);
+              if (api.CM_Get_Parent(parentOut, currentInst, 0) !== 0) break;
+              const parentInst = parentOut.readUInt32LE(0);
+              if (parentInst === 0) break;
+              if (devNodeUsesViGEm(parentInst)) return;
+
+              const parentIdBuf = Buffer.alloc(512);
+              if (api.CM_Get_Device_IDW(parentInst, parentIdBuf, 256, 0) !== 0) break;
+              const parentId = parentIdBuf.toString('utf16le').split('\0')[0]?.trim() ?? '';
+              const pUpper = parentId.toUpperCase();
+              if (
+                parentId &&
+                pUpper.includes('VID_') &&
+                !pUpper.includes('ROOT_HUB') &&
+                !pUpper.includes('VIGEM') &&
+                (pUpper.startsWith('USB\\') ||
+                  pUpper.startsWith('XGIP\\') ||
+                  pUpper.startsWith('XINPUT') ||
+                  pUpper.startsWith('BTHENUM\\'))
+              ) {
+                collected.push(parentId);
+                currentInst = parentInst;
+              } else {
+                break;
+              }
+            }
+          }
+
+          for (const item of collected) {
+            pushUnique(target, item);
+          }
+        };
+
+        // Native XInput HID interfaces (IG_XX) or Bluetooth Xbox gamepads (VID&0002045E)
+        if (upper.includes('IG_') || upper.includes('VID&0002045E') || upper.includes('VID_045E')) {
+          addWithSafeAncestors(primaryResults, instanceId);
+          continue;
+        }
+
+        // Skip multi-collection composite keyboards/mice (e.g. QMK/Keychron MI_01&COL03) when searching fallback gamepads.
+        if (upper.includes('&COL')) {
+          continue;
+        }
+
+        const pathBuf = detailBuf.subarray(4);
+        const h = BigInt(
+          api.CreateFileW(
+            pathBuf,
+            0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            null,
+            OPEN_EXISTING,
+            0,
+            0n,
+          ),
+        );
+        if (!isInvalidHandle(h)) {
+          try {
+            const ppdOut = Buffer.alloc(8);
+            if (api.HidD_GetPreparsedData(h, ppdOut)) {
+              const ppd = ppdOut.readBigUInt64LE(0);
+              const caps = Buffer.alloc(64);
+              const status = api.HidP_GetCaps(ppd, caps);
+              api.HidD_FreePreparsedData(ppd);
+              if (status >= 0) {
+                const usage = caps.readUInt16LE(0);
+                const usagePage = caps.readUInt16LE(2);
+                if (usagePage === 0x01 && (usage === 0x05 || usage === 0x04)) {
+                  addWithSafeAncestors(fallbackResults, instanceId);
+                }
+              }
+            }
+          } finally {
+            api.CloseHandle(h);
+          }
         }
       }
     } finally {
       api.SetupDiDestroyDeviceInfoList(devInfo);
     }
-    return results;
+    return primaryResults.length > 0 ? primaryResults : fallbackResults;
   }
 
   private pollSonySession(now: number): ControllerSnapshot | null {

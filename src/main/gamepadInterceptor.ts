@@ -6,7 +6,6 @@ import {
   InterceptionMode,
 } from '../shared/types';
 
-const INVALID_HANDLE_VALUE = -1n;
 const GENERIC_READ = 0x80000000;
 const GENERIC_WRITE = 0x40000000;
 const FILE_SHARE_READ = 0x00000001;
@@ -15,6 +14,15 @@ const OPEN_EXISTING = 3;
 const FILE_ATTRIBUTE_NORMAL = 0x00000080;
 const DIGCF_PRESENT = 0x00000002;
 const DIGCF_DEVICEINTERFACE = 0x00000010;
+
+export function isInvalidHandle(handle: bigint): boolean {
+  return (
+    handle === 0n ||
+    handle === -1n ||
+    handle === 0xffffffffn ||
+    handle === 0xffffffffffffffffn
+  );
+}
 
 const METHOD_BUFFERED = 0;
 const FILE_READ_DATA = 1;
@@ -36,6 +44,15 @@ const GUID_VIGEM_BUS = Buffer.from([
   0xe9, 0xf5,
   0xf8, 0x42,
   0xb0, 0x43, 0xed, 0x0f, 0x93, 0x2f, 0x01, 0x4f,
+]);
+
+// DEVPKEY_Device_Stack = {540B947E-8B40-45BC-A8A2-6A0B894CBDA2}, PID 14
+export const DEVPKEY_DEVICE_STACK = Buffer.from([
+  0x7e, 0x94, 0x0b, 0x54,
+  0x40, 0x8b,
+  0xbc, 0x45,
+  0xa8, 0xa2, 0x6a, 0x0b, 0x89, 0x4c, 0xbd, 0xa2,
+  14, 0, 0, 0,
 ]);
 
 export function ctlCode(
@@ -205,6 +222,15 @@ interface WinDriverApi {
     devInfoDataOut: Buffer | null,
   ) => number;
   SetupDiDestroyDeviceInfoList: (devInfoSet: bigint) => number;
+  CM_Locate_DevNodeW?: (pdnDevInst: Buffer, pDeviceID: Buffer, ulFlags: number) => number;
+  CM_Get_DevNode_PropertyW?: (
+    dnDevInst: number,
+    propertyKey: Buffer,
+    propertyTypeOut: Buffer,
+    propertyBuffer: Buffer,
+    propertyBufferSizeInOut: Buffer,
+    ulFlags: number,
+  ) => number;
 }
 
 export class GamepadInterceptor {
@@ -217,6 +243,7 @@ export class GamepadInterceptor {
   private hidHideAccessible = false;
   private vigemInstalled = false;
   private selfWhitelisted = false;
+  private physicalStackAttached = false;
   private addedBlacklistIds: Set<string> = new Set();
   private activatedHidHideByUs = false;
   private lastError: string | null = null;
@@ -261,6 +288,16 @@ export class GamepadInterceptor {
           'int32 SetupDiDestroyDeviceInfoList(uintptr DeviceInfoSet)',
         ),
       };
+      try {
+        const cfgmgr32 = koffi.load('cfgmgr32.dll');
+        this.api.CM_Locate_DevNodeW = cfgmgr32.func(
+          'uint32 CM_Locate_DevNodeW(uint8 *pdnDevInst, uint8 *pDeviceID, uint32 ulFlags)',
+        );
+        this.api.CM_Get_DevNode_PropertyW = cfgmgr32.func(
+          'uint32 CM_Get_DevNode_PropertyW(uint32 dnDevInst, uint8 *PropertyKey, uint8 *PropertyType, uint8 *PropertyBuffer, uint8 *PropertyBufferSize, uint32 ulFlags)',
+        );
+      } catch {
+      }
     } catch (err) {
       this.lastError = `Win32 API init failed: ${(err as Error).message}`;
     }
@@ -293,10 +330,57 @@ export class GamepadInterceptor {
     return this.getCapabilities();
   }
 
+  public checkPhysicalStackProtected(physicalDeviceInstanceIds: string[]): boolean {
+    if (!this.api?.CM_Locate_DevNodeW || !this.api?.CM_Get_DevNode_PropertyW) {
+      this.physicalStackAttached = false;
+      return false;
+    }
+    if (physicalDeviceInstanceIds.length === 0) {
+      this.physicalStackAttached = false;
+      return false;
+    }
+
+    let checkedAny = false;
+    for (const id of physicalDeviceInstanceIds) {
+      const devInstBuf = Buffer.alloc(4);
+      const idBuf = Buffer.from(`${id}\0`, 'utf16le');
+      if (this.api.CM_Locate_DevNodeW(devInstBuf, idBuf, 0) !== 0) {
+        continue;
+      }
+      const devInst = devInstBuf.readUInt32LE(0);
+      const propType = Buffer.alloc(4);
+      const propBuf = Buffer.alloc(2048);
+      const propSz = Buffer.alloc(4);
+      propSz.writeUInt32LE(propBuf.length, 0);
+      const res = this.api.CM_Get_DevNode_PropertyW(
+        devInst,
+        DEVPKEY_DEVICE_STACK,
+        propType,
+        propBuf,
+        propSz,
+        0,
+      );
+      if (res !== 0) {
+        continue;
+      }
+      checkedAny = true;
+      const stack = decodeMultiSz(propBuf, propSz.readUInt32LE(0));
+      const hasHidHide = stack.some((drv) => drv.toLowerCase().includes('hidhide'));
+      if (!hasHidHide) {
+        this.physicalStackAttached = false;
+        return false;
+      }
+    }
+
+    this.physicalStackAttached = checkedAny;
+    return checkedAny;
+  }
+
   public isDriverInterceptionReady(): boolean {
     return (
       this.hidHideAccessible &&
       this.selfWhitelisted &&
+      this.physicalStackAttached &&
       this.vigemHandle !== 0n &&
       this.virtualPluggedIn &&
       this.addedBlacklistIds.size > 0
@@ -311,6 +395,7 @@ export class GamepadInterceptor {
       vigemConnected: this.vigemHandle !== 0n,
       selfWhitelisted: this.selfWhitelisted,
       physicalCloaked: this.addedBlacklistIds.size > 0,
+      physicalStackAttached: this.physicalStackAttached,
       virtualPluggedIn: this.virtualPluggedIn,
       virtualXInputSlot: this.virtualXInputSlot,
       lastError: this.lastError,
@@ -331,6 +416,7 @@ export class GamepadInterceptor {
     }
 
     if (physicalDeviceInstanceIds.length === 0) {
+      this.physicalStackAttached = false;
       return false;
     }
 
@@ -339,13 +425,25 @@ export class GamepadInterceptor {
       return false;
     }
 
-    // 2. Connect to ViGEmBus and plug in virtual Xbox 360 controller BEFORE cloaking physical.
-    if (!this.ensureVirtualControllerPluggedIn()) {
+    // 2. Ensure physical device instance ID(s) are in HidHide blacklist and hiding is enabled.
+    if (!this.cloakPhysicalDevices(physicalDeviceInstanceIds)) {
       return false;
     }
 
-    // 3. Add physical device instance ID(s) to HidHide blacklist and enable hiding.
-    return this.cloakPhysicalDevices(physicalDeviceInstanceIds);
+    // 3. Verify HidHide kernel filter is ACTUALLY attached to all physical controller stacks.
+    // Never spawn a duplicate virtual controller while the physical controller is still unfiltered!
+    if (!this.checkPhysicalStackProtected(physicalDeviceInstanceIds)) {
+      this.unplugVirtualController();
+      this.lastError = '请重新插拔一次手柄以完成深度屏蔽接管';
+      return false;
+    }
+
+    // 4. Connect to ViGEmBus and plug in virtual Xbox 360 controller for 1:1 passthrough.
+    const ok = this.ensureVirtualControllerPluggedIn();
+    if (ok) {
+      this.lastError = null;
+    }
+    return ok;
   }
 
   public ensureSelfWhitelisted(): boolean {
@@ -456,7 +554,7 @@ export class GamepadInterceptor {
         0n,
       ),
     );
-    if (handle === INVALID_HANDLE_VALUE || handle === 0n) {
+    if (isInvalidHandle(handle)) {
       return 0n;
     }
     return handle;
@@ -465,9 +563,9 @@ export class GamepadInterceptor {
   private hidHideReadList(handle: bigint, ioctl: number): string[] {
     if (!this.api) return [];
     const bytesOut = Buffer.alloc(4);
-    const probeOk = this.api.DeviceIoControl(handle, ioctl, null, 0, null, 0, bytesOut, null);
+    this.api.DeviceIoControl(handle, ioctl, null, 0, null, 0, bytesOut, null);
     const required = bytesOut.readUInt32LE(0);
-    if (!probeOk || required === 0 || required > 1024 * 1024) {
+    if (required === 0 || required > 1024 * 1024) {
       return [];
     }
     const outBuf = Buffer.alloc(required);
@@ -499,6 +597,33 @@ export class GamepadInterceptor {
     return `${ntPrefix}${rest}`;
   }
 
+  private isVirtualControllerInstanceId(instanceId: string): boolean {
+    const upper = instanceId.trim().toUpperCase();
+    if (!upper) return false;
+    if (upper.includes('VIGEM')) return true;
+    // ViGEmBus wired Xbox 360 PDOs use serial numbers like USB\VID_045E&PID_028E\01
+    if (/^USB\\VID_045E&PID_028E\\0?[1-9]\d*$/.test(upper)) return true;
+
+    if (this.api?.CM_Locate_DevNodeW && this.api?.CM_Get_DevNode_PropertyW) {
+      const devInstBuf = Buffer.alloc(4);
+      const idBuf = Buffer.from(`${instanceId}\0`, 'utf16le');
+      if (this.api.CM_Locate_DevNodeW(devInstBuf, idBuf, 0) === 0) {
+        const devInst = devInstBuf.readUInt32LE(0);
+        const pt = Buffer.alloc(4);
+        const buf = Buffer.alloc(1024);
+        const sz = Buffer.alloc(4);
+        sz.writeUInt32LE(buf.length, 0);
+        if (
+          this.api.CM_Get_DevNode_PropertyW(devInst, DEVPKEY_DEVICE_STACK, pt, buf, sz, 0) === 0
+        ) {
+          const stack = buf.subarray(0, sz.readUInt32LE(0)).toString('utf16le').toLowerCase();
+          if (stack.includes('vigembus')) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   private cloakPhysicalDevices(deviceInstanceIds: string[]): boolean {
     if (!this.api || deviceInstanceIds.length === 0) return false;
     const hhHandle = this.openHidHideHandle();
@@ -506,13 +631,15 @@ export class GamepadInterceptor {
 
     try {
       const existing = this.hidHideReadList(hhHandle, IOCTL_HIDHIDE_GET_BLACKLIST);
-      const existingLower = new Set(existing.map((id) => id.toLowerCase()));
-      const nextList = [...existing];
-      let modified = false;
+      // Always purge any ViGEmBus virtual controller entries so games never lose the virtual gamepad.
+      const filteredExisting = existing.filter((id) => !this.isVirtualControllerInstanceId(id));
+      const existingLower = new Set(filteredExisting.map((id) => id.toLowerCase()));
+      const nextList = [...filteredExisting];
+      let modified = filteredExisting.length !== existing.length;
 
       for (const rawId of deviceInstanceIds) {
         const id = rawId.trim();
-        if (!id) continue;
+        if (!id || this.isVirtualControllerInstanceId(id)) continue;
         if (!existingLower.has(id.toLowerCase())) {
           nextList.push(id);
           existingLower.add(id.toLowerCase());
@@ -615,7 +742,7 @@ export class GamepadInterceptor {
         DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
       ),
     );
-    if (devInfo === INVALID_HANDLE_VALUE || devInfo === 0n) return null;
+    if (isInvalidHandle(devInfo)) return null;
 
     try {
       const ifData = Buffer.alloc(32);
@@ -670,7 +797,7 @@ export class GamepadInterceptor {
           0n,
         ),
       );
-      if (h === INVALID_HANDLE_VALUE || h === 0n) {
+      if (isInvalidHandle(h)) {
         this.lastError = '打开 ViGEmBus 总线失败';
         return false;
       }

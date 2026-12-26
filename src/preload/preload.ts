@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   AppConfig,
   AppInfo,
+  DriverSetupState,
   InterceptionStatus,
   OverlayViewState,
   ShuangpinScheme,
@@ -21,7 +22,11 @@ export interface ElectronApi {
   setInputActive: (active: boolean) => Promise<boolean>;
   getInterceptionStatus: () => Promise<InterceptionStatus>;
   reprobeInterceptionDrivers: () => Promise<InterceptionStatus>;
-  openDriverDownload: (driver: 'hidhide' | 'vigem') => Promise<void>;
+  getDriverSetupState: () => Promise<DriverSetupState>;
+  onDriverSetupState: (listener: (state: DriverSetupState) => void) => () => void;
+  installFullInterception: () => Promise<DriverSetupState>;
+  uninstallFullInterception: () => Promise<DriverSetupState>;
+  refreshControllerTakeover: () => Promise<DriverSetupState>;
   commitFocusShieldText: (text: string) => Promise<void>;
   cancelFocusShield: () => Promise<void>;
   onFocusShieldFocus: (listener: () => void) => () => void;
@@ -67,7 +72,17 @@ const api: ElectronApi = {
   setInputActive: (active) => ipcRenderer.invoke('input:setActive', active),
   getInterceptionStatus: () => ipcRenderer.invoke('interception:getStatus'),
   reprobeInterceptionDrivers: () => ipcRenderer.invoke('interception:reprobe'),
-  openDriverDownload: (driver) => ipcRenderer.invoke('interception:openDownload', driver),
+  getDriverSetupState: () => ipcRenderer.invoke('interception:getSetupState'),
+  onDriverSetupState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: DriverSetupState) => {
+      listener(state);
+    };
+    ipcRenderer.on('interception:setupState', handler);
+    return () => ipcRenderer.removeListener('interception:setupState', handler);
+  },
+  installFullInterception: () => ipcRenderer.invoke('interception:install'),
+  uninstallFullInterception: () => ipcRenderer.invoke('interception:uninstall'),
+  refreshControllerTakeover: () => ipcRenderer.invoke('interception:refreshDevices'),
   commitFocusShieldText: (text) => ipcRenderer.invoke('focusShield:commit', text),
   cancelFocusShield: () => ipcRenderer.invoke('focusShield:cancel'),
   onFocusShieldFocus: (listener) => {

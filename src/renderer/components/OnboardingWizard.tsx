@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   DEFAULT_IME_KEYS,
   IME_ACTION_LABELS,
@@ -10,10 +10,11 @@ import {
 } from '@shared/shuangpinSchemes';
 import {
   AppConfig,
+  DriverSetupState,
   ImeActionId,
   OverlayViewState,
 } from '@shared/types';
-import { RotateCcw, Upload } from 'lucide-react';
+import { AlertCircle, RotateCcw, Upload } from 'lucide-react';
 
 interface OnboardingWizardProps {
   config: AppConfig;
@@ -41,6 +42,36 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
   const [jsonInput, setJsonInput] = useState('');
   const [importErr, setImportErr] = useState<string | null>(null);
   const [testText, setTestText] = useState('');
+  const [driverSetup, setDriverSetup] = useState<DriverSetupState | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    window.ltcApi.getDriverSetupState().then((s) => {
+      if (mounted) setDriverSetup(s);
+    });
+    const unsub = window.ltcApi.onDriverSetupState((next) => setDriverSetup(next));
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  const driversReady = Boolean(
+    viewState?.interceptionStatus?.drivers.hidHideAccessible &&
+      viewState?.interceptionStatus?.drivers.vigemInstalled,
+  );
+  const needsReplug = Boolean(
+    driversReady &&
+      viewState?.controllerConnected &&
+      !viewState?.interceptionStatus?.drivers.physicalStackAttached,
+  );
+  const setupRunning = Boolean(
+    driverSetup &&
+      (driverSetup.phase === 'fetching' ||
+        driverSetup.phase === 'downloading' ||
+        driverSetup.phase === 'installing' ||
+        driverSetup.phase === 'activating'),
+  );
 
   const schemes = getAllSchemes(config.customSchemes);
   const currentScheme = findSchemeById(config.schemeId, config.customSchemes);
@@ -193,6 +224,59 @@ export const OnboardingWizard: React.FC<OnboardingWizardProps> = ({
               <span className="key-chip">
                 {config.activationCombos[0]?.buttons.join(' + ') ?? 'LB + LT + RS'}
               </span>
+            </div>
+
+            <div className="win11-row">
+              <div className="key-label-group">
+                <div className="title-with-tip">
+                  <span className="win11-row-title">全游戏深度屏蔽</span>
+                  <span className="info-tip-wrap" tabIndex={0} aria-label="组件与安装技术细节">
+                    <AlertCircle size={13} className="info-tip-icon" />
+                    <div className="info-tip-popover">
+                      <div className="info-tip-heading">防误触拦截技术说明</div>
+                      <p className="info-tip-desc">
+                        自动下载并静默安装微软 WHQL 签名开源驱动 <strong>ViGEmBus</strong> 与{' '}
+                        <strong>HidHide</strong>，隔离物理手柄并透传虚拟 XInput 手柄，打开面板时归零静默，不注入游戏进程、兼容反作弊。
+                      </p>
+                    </div>
+                  </span>
+                </div>
+                <span className="win11-row-sub">
+                  {setupRunning
+                    ? driverSetup?.message
+                    : needsReplug
+                      ? '请重新插拔一次手柄（或重启无线手柄）以完成接管'
+                      : driverSetup?.phase === 'reboot_required' ||
+                          driverSetup?.phase === 'replug_required'
+                        ? driverSetup.message
+                        : driverSetup?.error
+                          ? driverSetup.error
+                          : driversReady
+                            ? '已生效，输入时自动屏蔽游戏操控'
+                            : '推荐开启，避免打字时误操作游戏菜单'}
+                </span>
+              </div>
+              {driversReady && !needsReplug ? (
+                <span className="shield-pill strong">全游戏生效</span>
+              ) : needsReplug ? (
+                <button
+                  type="button"
+                  className="w11-btn w11-btn-accent w11-btn-sm"
+                  disabled={setupRunning}
+                  onClick={() => window.ltcApi.refreshControllerTakeover()}
+                >
+                  刷新接管
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="w11-btn w11-btn-accent w11-btn-sm"
+                  disabled={setupRunning}
+                  onClick={() => window.ltcApi.installFullInterception()}
+                >
+                  {setupRunning ? `${driverSetup?.progress ?? 0}%` : '一键启用'}
+                </button>
+              )}
             </div>
 
             <div className="win11-row">

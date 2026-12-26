@@ -19,6 +19,7 @@ export interface DriverCapabilities {
   vigemConnected: boolean;
   selfWhitelisted: boolean;
   physicalCloaked: boolean;
+  physicalStackAttached: boolean;
   virtualPluggedIn: boolean;
   virtualXInputSlot: number | null;
   lastError: string | null;
@@ -31,6 +32,26 @@ export interface InterceptionStatus {
   focusShieldActive: boolean;
   passthroughMuted: boolean;
   drivers: DriverCapabilities;
+}
+
+export type DriverSetupPhase =
+  | 'idle'
+  | 'fetching'
+  | 'downloading'
+  | 'installing'
+  | 'activating'
+  | 'uninstalling'
+  | 'completed'
+  | 'replug_required'
+  | 'uninstalled'
+  | 'reboot_required'
+  | 'error';
+
+export interface DriverSetupState {
+  phase: DriverSetupPhase;
+  progress: number;
+  message: string;
+  error: string | null;
 }
 
 export type AppDistributionKind = 'portable' | 'installed' | 'development';

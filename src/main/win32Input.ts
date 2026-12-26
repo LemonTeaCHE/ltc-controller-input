@@ -19,7 +19,10 @@ const SWP_NOZORDER = 0x0004;
 const SWP_NOACTIVATE = 0x0010;
 const SWP_FRAMECHANGED = 0x0020;
 
+const SW_SHOW = 5;
+const SW_RESTORE = 9;
 const ASFW_ANY = 0xffffffff;
+const VK_UNASSIGNED_WAKE = 0xe8;
 
 export const VK_GAMEPAD_MIN = 0xc3; // VK_GAMEPAD_A
 export const VK_GAMEPAD_MAX = 0xda; // VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT
@@ -33,8 +36,11 @@ interface Win32User32 {
   MapVirtualKeyW: (uCode: number, uMapType: number) => number;
   GetForegroundWindow: () => number | bigint;
   SetForegroundWindow: (hwnd: number | bigint) => number;
+  SetActiveWindow: (hwnd: number | bigint) => number | bigint;
   AllowSetForegroundWindow: (dwProcessId: number) => number;
   BringWindowToTop: (hwnd: number | bigint) => number;
+  ShowWindow: (hwnd: number | bigint, nCmdShow: number) => number;
+  IsIconic: (hwnd: number | bigint) => number;
   AttachThreadInput: (idAttach: number, idAttachTo: number, fAttach: number) => number;
   IsWindow: (hwnd: number | bigint) => number;
   GetWindowThreadProcessId: (hwnd: number | bigint, pidOut: Buffer | null) => number;
@@ -131,8 +137,11 @@ export class Win32InputBridge {
           MapVirtualKeyW: lib.func('uint32 MapVirtualKeyW(uint32 uCode, uint32 uMapType)'),
           GetForegroundWindow: lib.func('uintptr GetForegroundWindow()'),
           SetForegroundWindow: lib.func('int32 SetForegroundWindow(uintptr hWnd)'),
+          SetActiveWindow: lib.func('uintptr SetActiveWindow(uintptr hWnd)'),
           AllowSetForegroundWindow: lib.func('int32 AllowSetForegroundWindow(uint32 dwProcessId)'),
           BringWindowToTop: lib.func('int32 BringWindowToTop(uintptr hWnd)'),
+          ShowWindow: lib.func('int32 ShowWindow(uintptr hWnd, int32 nCmdShow)'),
+          IsIconic: lib.func('int32 IsIconic(uintptr hWnd)'),
           AttachThreadInput: lib.func('int32 AttachThreadInput(uint32 idAttach, uint32 idAttachTo, int32 fAttach)'),
           IsWindow: lib.func('int32 IsWindow(uintptr hWnd)'),
           GetWindowThreadProcessId: lib.func(
@@ -301,30 +310,52 @@ export class Win32InputBridge {
     if (!this.user32 || targetHwnd === 0n) return false;
     try {
       if (!this.user32.IsWindow(targetHwnd)) return false;
+      if (this.getForegroundWindow() === targetHwnd) return true;
+
       this.user32.AllowSetForegroundWindow(ASFW_ANY);
-      if (this.user32.SetForegroundWindow(targetHwnd) !== 0) {
+
+      const attemptWithAttach = (): boolean => {
+        if (!this.user32) return false;
+        const currentFg = this.getForegroundWindow();
+        const fgTid = currentFg !== 0n ? this.user32.GetWindowThreadProcessId(currentFg, null) : 0;
+        const targetTid = this.user32.GetWindowThreadProcessId(targetHwnd, null);
+        const myTid = this.kernel32?.GetCurrentThreadId() ?? 0;
+
+        const attachedFg =
+          fgTid !== 0 && fgTid !== myTid && this.user32.AttachThreadInput(myTid, fgTid, 1) !== 0;
+        const attachedTarget =
+          targetTid !== 0 &&
+          targetTid !== myTid &&
+          targetTid !== fgTid &&
+          this.user32.AttachThreadInput(myTid, targetTid, 1) !== 0;
+
+        try {
+          if (this.user32.IsIconic(targetHwnd) !== 0) {
+            this.user32.ShowWindow(targetHwnd, SW_RESTORE);
+          } else {
+            this.user32.ShowWindow(targetHwnd, SW_SHOW);
+          }
+          this.user32.BringWindowToTop(targetHwnd);
+          this.user32.SetForegroundWindow(targetHwnd);
+          this.user32.SetActiveWindow(targetHwnd);
+        } finally {
+          if (attachedTarget) this.user32.AttachThreadInput(myTid, targetTid, 0);
+          if (attachedFg) this.user32.AttachThreadInput(myTid, fgTid, 0);
+        }
+        return this.getForegroundWindow() === targetHwnd;
+      };
+
+      if (attemptWithAttach()) {
         return true;
       }
 
-      const currentFg = this.getForegroundWindow();
-      const fgTid = currentFg !== 0n ? this.user32.GetWindowThreadProcessId(currentFg, null) : 0;
-      const targetTid = this.user32.GetWindowThreadProcessId(targetHwnd, null);
-      const myTid = this.kernel32?.GetCurrentThreadId() ?? 0;
-
-      const attachedFg = fgTid !== 0 && fgTid !== myTid && this.user32.AttachThreadInput(myTid, fgTid, 1) !== 0;
-      const attachedTarget =
-        targetTid !== 0 &&
-        targetTid !== myTid &&
-        targetTid !== fgTid &&
-        this.user32.AttachThreadInput(myTid, targetTid, 1) !== 0;
-
-      try {
-        this.user32.BringWindowToTop(targetHwnd);
-        return this.user32.SetForegroundWindow(targetHwnd) !== 0;
-      } finally {
-        if (attachedTarget) this.user32.AttachThreadInput(myTid, targetTid, 0);
-        if (attachedFg) this.user32.AttachThreadInput(myTid, fgTid, 0);
-      }
+      // Fallback for strict Windows 11 Foreground Lock: tap an unassigned VK (0xE8)
+      // to refresh input permission without triggering Alt/menu keys in games.
+      this.sendKeyEvents([
+        { vk: VK_UNASSIGNED_WAKE, scan: 0, flags: 0 },
+        { vk: VK_UNASSIGNED_WAKE, scan: 0, flags: KEYEVENTF_KEYUP },
+      ]);
+      return attemptWithAttach();
     } catch (err) {
       console.warn('[Win32InputBridge] focusWindow warning:', err);
       return false;

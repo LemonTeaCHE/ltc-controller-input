@@ -5,6 +5,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  net,
   screen,
   shell,
   Tray,
@@ -15,6 +16,7 @@ import {
   GamepadInterceptor,
   resolveEffectiveInterceptionLayer,
 } from './gamepadInterceptor';
+import { DriverSetupService } from './driverSetupService';
 import {
   GITHUB_RELEASES_URL,
   GITHUB_REPO_URL,
@@ -28,6 +30,7 @@ import {
   ControllerButtonName,
   ControllerKind,
   ControllerSnapshot,
+  DriverSetupState,
   InterceptionStatus,
   OverlayViewState,
   UpdateState,
@@ -38,11 +41,6 @@ const OVERLAY_WIDTH = 412;
 const OVERLAY_HEIGHT = 356;
 const OVERLAY_HEIGHT_FOCUS_SHIELD = 416;
 
-const DRIVER_DOWNLOAD_URLS: Record<'hidhide' | 'vigem', string> = {
-  hidhide: 'https://github.com/nefarius/HidHide/releases/latest',
-  vigem: 'https://github.com/nefarius/ViGEmBus/releases/latest',
-};
-
 let overlayWindow: BrowserWindow | null = null;
 let dashboardWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -52,6 +50,7 @@ let configStore: ConfigStore;
 let win32Input: Win32InputBridge;
 let controllerService: ControllerService;
 let gamepadInterceptor: GamepadInterceptor;
+let driverSetupService: DriverSetupService;
 let updateService: UpdateService;
 let stateMachine: ControllerInputStateMachine;
 let pollTimer: NodeJS.Timeout | null = null;
@@ -61,6 +60,7 @@ let lastBroadcastHash = '';
 let focusShieldActive = false;
 let focusShieldTargetHwnd: bigint = 0n;
 let lastDriverSetupAttemptAt = 0;
+let pollingPaused = false;
 
 let simState: {
   active: boolean;
@@ -203,7 +203,7 @@ function syncDriverPassthrough(physicalSnap: ControllerSnapshot, forceAttempt = 
     const now = Date.now();
     if (
       (caps.hidHideAccessible && caps.vigemInstalled) &&
-      (forceAttempt || now - lastDriverSetupAttemptAt > 5000)
+      (forceAttempt || now - lastDriverSetupAttemptAt > 2500)
     ) {
       lastDriverSetupAttemptAt = now;
       const physicalIds = controllerService.getPhysicalDeviceInstanceIds();
@@ -211,6 +211,8 @@ function syncDriverPassthrough(physicalSnap: ControllerSnapshot, forceAttempt = 
         const virtualSlot = gamepadInterceptor.getVirtualXInputSlot();
         controllerService.setIgnoredXInputSlots(virtualSlot !== null ? [virtualSlot] : []);
         gamepadInterceptor.setMuted(stateMachine.isActive());
+        broadcastState(true);
+      } else if (forceAttempt) {
         broadcastState(true);
       }
     }
@@ -307,9 +309,11 @@ function executeEffects(effects: MachineEffect[]): void {
               overlayWindow.setIgnoreMouseEvents(false);
               win32Input.makeWindowFocusable(overlayWindow.getNativeWindowHandle());
               overlayWindow.show();
-              overlayWindow.focus();
               overlayWindow.setAlwaysOnTop(true, 'screen-saver');
               overlayWindow.moveTop();
+              win32Input.focusWindow(overlayHwnd);
+              overlayWindow.focus();
+              overlayWindow.webContents.focus();
               overlayWindow.webContents.send('focus-shield:focus');
             } else {
               focusShieldActive = false;
@@ -383,6 +387,7 @@ function broadcastState(force = false): void {
     fs: state.focusShieldActive,
     el: state.effectiveInterceptionLayer,
     vk: state.interceptionStatus?.vkHookActive,
+    vr: state.interceptionStatus?.drivers.physicalStackAttached,
     vp: state.interceptionStatus?.drivers.virtualPluggedIn,
     pb: dashboardVisible ? state.pressedButtons : undefined,
     lt: dashboardVisible ? Math.round(state.leftTrigger * 20) : undefined,
@@ -450,6 +455,7 @@ function buildSimulatedSnapshot(): ControllerSnapshot {
 function startPollingLoop(): void {
   if (pollTimer) return;
   pollTimer = setInterval(() => {
+    if (pollingPaused) return;
     const physicalSnap = controllerService.poll();
     if (simState.active && physicalSnap.connected) {
       const anyPhysicalPressed = Object.values(physicalSnap.buttons).some(Boolean);
@@ -488,6 +494,12 @@ function broadcastUpdateState(state: UpdateState): void {
     dashboardWindow.webContents.send('update:state', state);
   }
   rebuildTrayMenu();
+}
+
+function broadcastDriverSetupState(state: DriverSetupState): void {
+  if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+    dashboardWindow.webContents.send('interception:setupState', state);
+  }
 }
 
 function rebuildTrayMenu(): void {
@@ -551,33 +563,11 @@ function rebuildTrayMenu(): void {
       ],
     },
     {
-      label: '手柄输入拦截模式',
-      submenu: [
-        {
-          label: '自动最佳（推荐）',
-          type: 'radio',
-          checked: config.interceptionMode === 'auto',
-          click: () => updateAppConfig({ interceptionMode: 'auto' }),
-        },
-        {
-          label: '焦点拦截暂存（零驱动）',
-          type: 'radio',
-          checked: config.interceptionMode === 'focus_shield',
-          click: () => updateAppConfig({ interceptionMode: 'focus_shield' }),
-        },
-        {
-          label: '驱动级完全拦截（HidHide + ViGEmBus）',
-          type: 'radio',
-          checked: config.interceptionMode === 'driver',
-          click: () => updateAppConfig({ interceptionMode: 'driver' }),
-        },
-        {
-          label: '仅轻量拦截（不抢焦点）',
-          type: 'radio',
-          checked: config.interceptionMode === 'direct_only',
-          click: () => updateAppConfig({ interceptionMode: 'direct_only' }),
-        },
-      ],
+      label: '输入时屏蔽游戏操控',
+      type: 'checkbox',
+      checked: config.interceptionMode !== 'direct_only',
+      click: (item) =>
+        updateAppConfig({ interceptionMode: item.checked ? 'auto' : 'direct_only' }),
     },
     { type: 'separator' },
     {
@@ -654,10 +644,86 @@ function registerIpcHandlers(): void {
     return getInterceptionStatus();
   });
 
-  ipcMain.handle('interception:openDownload', async (_e, driver: 'hidhide' | 'vigem') => {
-    const url = DRIVER_DOWNLOAD_URLS[driver];
-    if (url) {
-      await shell.openExternal(url);
+  ipcMain.handle('interception:getSetupState', () => driverSetupService.getState());
+
+  ipcMain.handle('interception:install', async () => {
+    if (configStore.get().interceptionMode === 'direct_only') {
+      updateAppConfig({ interceptionMode: 'auto' });
+    }
+    const physicalIds = controllerService.getPhysicalDeviceInstanceIds();
+    try {
+      return await driverSetupService.installAndActivate({
+        currentCapabilities: gamepadInterceptor.probeDrivers(),
+        physicalDeviceIds: physicalIds,
+        onPauseBeforeRestart: () => {
+          pollingPaused = true;
+          gamepadInterceptor.teardownDriverPassthrough();
+          controllerService.setIgnoredXInputSlots([]);
+        },
+        onReprobeAndActivate: () => {
+          pollingPaused = false;
+          gamepadInterceptor.probeDrivers();
+          const physicalSnap = controllerService.poll();
+          syncDriverPassthrough(physicalSnap, true);
+          const latestCaps = gamepadInterceptor.getCapabilities();
+          broadcastState(true);
+          return latestCaps;
+        },
+      });
+    } finally {
+      pollingPaused = false;
+      broadcastState(true);
+    }
+  });
+
+  ipcMain.handle('interception:refreshDevices', async () => {
+    const physicalIds = controllerService.getPhysicalDeviceInstanceIds();
+    try {
+      return await driverSetupService.refreshPhysicalDevices({
+        physicalDeviceIds: physicalIds,
+        onPauseBeforeRestart: () => {
+          pollingPaused = true;
+          gamepadInterceptor.teardownDriverPassthrough();
+          controllerService.setIgnoredXInputSlots([]);
+        },
+        onReprobeAndActivate: () => {
+          pollingPaused = false;
+          gamepadInterceptor.probeDrivers();
+          const physicalSnap = controllerService.poll();
+          syncDriverPassthrough(physicalSnap, true);
+          const latestCaps = gamepadInterceptor.getCapabilities();
+          broadcastState(true);
+          return latestCaps;
+        },
+      });
+    } finally {
+      pollingPaused = false;
+      broadcastState(true);
+    }
+  });
+
+  ipcMain.handle('interception:uninstall', async () => {
+    const physicalIds = controllerService.getPhysicalDeviceInstanceIds();
+    try {
+      return await driverSetupService.uninstallAll({
+        physicalDeviceIds: physicalIds,
+        onBeforeUninstall: () => {
+          pollingPaused = true;
+          gamepadInterceptor.teardownDriverPassthrough();
+          controllerService.setIgnoredXInputSlots([]);
+          broadcastState(true);
+        },
+        onAfterUninstall: () => {
+          pollingPaused = false;
+          const caps = gamepadInterceptor.probeDrivers();
+          controllerService.setIgnoredXInputSlots([]);
+          broadcastState(true);
+          return caps;
+        },
+      });
+    } finally {
+      pollingPaused = false;
+      broadcastState(true);
     }
   });
 
@@ -800,10 +866,18 @@ if (!gotLock) {
     win32Input = new Win32InputBridge();
     controllerService = new ControllerService();
     gamepadInterceptor = new GamepadInterceptor();
+    const electronFetch = (url: string, init?: RequestInit) => net.fetch(url, init);
+    driverSetupService = new DriverSetupService({
+      appVersion: app.getVersion(),
+      tempDir: app.getPath('temp'),
+      fetchFn: electronFetch,
+      onStateChange: (next) => broadcastDriverSetupState(next),
+    });
     updateService = new UpdateService({
       currentVersion: app.getVersion(),
       isPackaged: app.isPackaged,
       tempDir: app.getPath('temp'),
+      fetchFn: electronFetch,
       onStateChange: (next) => broadcastUpdateState(next),
     });
     controllerService.setTriggerThreshold(configStore.get().triggerThreshold);

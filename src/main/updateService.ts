@@ -140,6 +140,7 @@ export class UpdateService {
   private readonly currentVersion: string;
   private readonly distribution: AppDistributionKind;
   private readonly tempDir: string;
+  private readonly fetchFn: (input: string, init?: RequestInit) => Promise<Response>;
   private readonly onStateChange: (state: UpdateState) => void;
 
   private state: UpdateState;
@@ -149,11 +150,13 @@ export class UpdateService {
     currentVersion: string;
     isPackaged: boolean;
     tempDir?: string;
+    fetchFn?: (input: string, init?: RequestInit) => Promise<Response>;
     onStateChange: (state: UpdateState) => void;
   }) {
     this.currentVersion = normalizeVersion(options.currentVersion);
     this.distribution = detectDistribution(options.isPackaged);
     this.tempDir = path.join(options.tempDir ?? os.tmpdir(), 'ltc-controller-input-updates');
+    this.fetchFn = options.fetchFn ?? ((url, init) => fetch(url, init));
     this.onStateChange = options.onStateChange;
 
     this.state = {
@@ -208,7 +211,7 @@ export class UpdateService {
     this.setState({ phase: 'checking', error: null });
 
     try {
-      const res = await fetch(GITHUB_LATEST_API_URL, {
+      const res = await this.fetchFn(GITHUB_LATEST_API_URL, {
         headers: {
           Accept: 'application/vnd.github+json',
           'User-Agent': `LTC-Controller-Input/${this.currentVersion}`,
@@ -338,7 +341,7 @@ export class UpdateService {
 
     try {
       fs.mkdirSync(this.tempDir, { recursive: true });
-      const res = await fetch(asset.downloadUrl, {
+      const res = await this.fetchFn(asset.downloadUrl, {
         headers: {
           'User-Agent': `LTC-Controller-Input/${this.currentVersion}`,
         },

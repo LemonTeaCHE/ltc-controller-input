@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { OverlayViewState } from '@shared/types';
-import { Shield } from 'lucide-react';
 import { RadialWheel } from './RadialWheel';
 
 export const OverlayView: React.FC = () => {
   const [state, setState] = useState<OverlayViewState | null>(null);
   const [bufferText, setBufferText] = useState('');
+  const [isComposing, setIsComposing] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const composingRef = useRef(false);
 
@@ -20,6 +20,8 @@ export const OverlayView: React.FC = () => {
     });
     const unsubFocus = window.ltcApi.onFocusShieldFocus(() => {
       setBufferText('');
+      setIsComposing(false);
+      composingRef.current = false;
       requestAnimationFrame(() => {
         inputRef.current?.focus();
       });
@@ -34,6 +36,7 @@ export const OverlayView: React.FC = () => {
   useEffect(() => {
     if (!state?.active) {
       setBufferText('');
+      setIsComposing(false);
       composingRef.current = false;
       return;
     }
@@ -49,6 +52,7 @@ export const OverlayView: React.FC = () => {
   }
 
   const isFocusShield = Boolean(state.focusShieldActive);
+  const showBufferBar = isFocusShield && (bufferText.length > 0 || isComposing);
   const isPS = state.activeTheme === 'playstation';
   const themeClass = isPS ? 'theme-ps' : 'theme-xbox';
   const sendButtonHint = isPS ? 'Options' : 'Menu';
@@ -56,6 +60,8 @@ export const OverlayView: React.FC = () => {
   const handleCommit = () => {
     const textToSend = bufferText;
     setBufferText('');
+    setIsComposing(false);
+    composingRef.current = false;
     window.ltcApi.commitFocusShieldText(textToSend);
   };
 
@@ -63,6 +69,8 @@ export const OverlayView: React.FC = () => {
     if (e.key === 'Escape') {
       e.preventDefault();
       setBufferText('');
+      setIsComposing(false);
+      composingRef.current = false;
       window.ltcApi.cancelFocusShield();
       return;
     }
@@ -79,12 +87,9 @@ export const OverlayView: React.FC = () => {
 
   return (
     <div className={`overlay-root ${isFocusShield ? 'focus-shield-mode' : ''}`}>
-      <div className="overlay-stack">
+      <div className="overlay-stage">
         {isFocusShield && (
-          <div className={`focus-shield-bar ${themeClass}`}>
-            <span className="focus-shield-badge" title="已启用焦点拦截，阻止底层窗口响应手柄">
-              <Shield size={12} />
-            </span>
+          <div className={`focus-shield-bar ${themeClass} ${showBufferBar ? 'is-visible' : 'is-idle'}`}>
             <input
               ref={inputRef}
               type="text"
@@ -93,12 +98,13 @@ export const OverlayView: React.FC = () => {
               onChange={(e) => setBufferText(e.target.value)}
               onCompositionStart={() => {
                 composingRef.current = true;
+                setIsComposing(true);
               }}
               onCompositionEnd={() => {
                 composingRef.current = false;
+                setIsComposing(false);
               }}
               onKeyDown={handleKeyDown}
-              placeholder={`输入后按 ${sendButtonHint} 发送至目标窗口`}
               spellCheck={false}
               autoComplete="off"
             />
@@ -107,9 +113,9 @@ export const OverlayView: React.FC = () => {
               tabIndex={-1}
               className="focus-shield-send"
               onClick={handleCommit}
-              title={`按 ${sendButtonHint} 或点击发送到目标窗口`}
+              title={`按 ${sendButtonHint} 发送`}
             >
-              {sendButtonHint} 发送
+              {sendButtonHint}
             </button>
           </div>
         )}

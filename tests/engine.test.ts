@@ -26,6 +26,7 @@ import {
   IOCTL_VIGEM_PLUGIN_TARGET,
   IOCTL_XUSB_GET_USER_INDEX,
   IOCTL_XUSB_SUBMIT_REPORT,
+  isInvalidHandle,
   resolveEffectiveInterceptionLayer,
 } from '../src/main/gamepadInterceptor';
 import { isGamepadVirtualKey, Win32InputBridge } from '../src/main/win32Input';
@@ -36,6 +37,13 @@ import {
   normalizeVersion,
   selectReleaseAsset,
 } from '../src/main/updateService';
+import {
+  buildElevatedInstallScript,
+  buildElevatedUninstallScript,
+  isAcceptableMsiExitCode,
+  parseSetupResultText,
+  selectInstallerAsset,
+} from '../src/main/driverSetupService';
 import { ControllerButtonName, ControllerSnapshot } from '../src/shared/types';
 
 function makeSnapshot(
@@ -428,5 +436,79 @@ describe('UpdateService version comparison and asset selection', () => {
     expect(selectReleaseAsset(assets, 'portable')?.name).toBe('LTC-Controller-Input-0.2.0-Portable.exe');
     expect(selectReleaseAsset(assets, 'installed')?.name).toBe('LTC-Controller-Input-0.2.0-Setup.exe');
     expect(selectReleaseAsset(assets, 'development')?.name).toBe('LTC-Controller-Input-0.2.0-Setup.exe');
+  });
+});
+
+describe('DriverSetupService one-click silent installer', () => {
+  it('selects architecture-appropriate trusted installer assets and rejects debug/untrusted links', () => {
+    const assets = [
+      {
+        name: 'HidHide_1.5.230_arm64.exe',
+        downloadUrl: 'https://github.com/nefarius/HidHide/releases/download/v1.5.230/HidHide_1.5.230_arm64.exe',
+        size: 5_000_000,
+      },
+      {
+        name: 'HidHide_1.5.230_x64.exe',
+        downloadUrl: 'https://github.com/nefarius/HidHide/releases/download/v1.5.230/HidHide_1.5.230_x64.exe',
+        size: 5_100_000,
+      },
+      {
+        name: 'HidHide_debug_x64.exe',
+        downloadUrl: 'https://github.com/nefarius/HidHide/releases/download/v1.5.230/HidHide_debug_x64.exe',
+        size: 5_100_000,
+      },
+    ];
+    expect(selectInstallerAsset(assets, 'x64')?.name).toBe('HidHide_1.5.230_x64.exe');
+    expect(selectInstallerAsset(assets, 'arm64')?.name).toBe('HidHide_1.5.230_arm64.exe');
+  });
+
+  it('builds single-UAC silent batch script with HidHideCLI registration and pnputil device restart', () => {
+    const script = buildElevatedInstallScript({
+      vigemInstallerPath: 'C:\\Temp\\ViGEmBus_1.22.0_x64_x86_arm64.exe',
+      hidHideInstallerPath: 'C:\\Temp\\HidHide_1.5.230_x64.exe',
+      appExecPath: 'D:\\Apps\\LTC Controller Input.exe',
+      physicalDeviceIds: ['USB\\VID_045E&PID_0B12\\1234', 'HID\\VID_045E&PID_0B12&IG_00\\5678'],
+      resultFilePath: 'C:\\Temp\\result.txt',
+    });
+
+    expect(script).toContain('"C:\\Temp\\ViGEmBus_1.22.0_x64_x86_arm64.exe" /exenoui /qn /norestart');
+    expect(script).toContain('"C:\\Temp\\HidHide_1.5.230_x64.exe" /exenoui /qn /norestart');
+    expect(script).toContain('--app-reg "D:\\Apps\\LTC Controller Input.exe"');
+    expect(script).toContain('--dev-hide "USB\\VID_045E&PID_0B12\\1234"');
+    expect(script).toContain('--cloak-on');
+    expect(script).toContain('pnputil.exe /disable-device "USB\\VID_045E&PID_0B12\\1234"');
+    expect(script).toContain('pnputil.exe /enable-device "USB\\VID_045E&PID_0B12\\1234"');
+    expect(script).toContain('pnputil.exe /scan-devices');
+  });
+
+  it('detects unsigned 64-bit INVALID_HANDLE_VALUE returned by koffi uintptr', () => {
+    expect(isInvalidHandle(0n)).toBe(true);
+    expect(isInvalidHandle(-1n)).toBe(true);
+    expect(isInvalidHandle(0xffffffffn)).toBe(true);
+    expect(isInvalidHandle(0xffffffffffffffffn)).toBe(true);
+    expect(isInvalidHandle(0x1a1fdcc1bc0n)).toBe(false);
+  });
+
+  it('builds clean PowerShell uninstall script for HidHide and ViGEmBus', () => {
+    const ps = buildElevatedUninstallScript({
+      appExecPath: 'D:\\Apps\\LTC Controller Input.exe',
+      physicalDeviceIds: ['USB\\VID_045E&PID_028E\\FLYDIGI_VADER3'],
+      resultFilePath: 'C:\\Temp\\uninstall.txt',
+    });
+    expect(ps).toContain('--cloak-off');
+    expect(ps).toContain("--app-unreg 'D:\\Apps\\LTC Controller Input.exe'");
+    expect(ps).toContain('msiexec.exe');
+    expect(ps).toContain("pnputil.exe /restart-device $id");
+    expect(ps).toContain('USB\\VID_045E&PID_028E\\FLYDIGI_VADER3');
+  });
+
+  it('parses installer exit codes and reboot requirement accurately', () => {
+    expect(isAcceptableMsiExitCode(0)).toBe(true);
+    expect(isAcceptableMsiExitCode(3010)).toBe(true);
+    expect(isAcceptableMsiExitCode(1638)).toBe(true);
+    expect(isAcceptableMsiExitCode(1603)).toBe(false);
+
+    const parsed = parseSetupResultText('EXIT_VIGEM=0\r\nEXIT_HIDHIDE=3010\r\nREBOOT_NEEDED=1\r\n');
+    expect(parsed).toEqual({ vigemExit: 0, hidHideExit: 3010, rebootNeeded: true });
   });
 });
